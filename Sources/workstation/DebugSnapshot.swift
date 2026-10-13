@@ -64,7 +64,7 @@ enum DebugSnapshot {
         return png
     }
 
-    private static let sampleBoard = TaskBoard(sprintName: "Спринт 42", columns: [
+    static let sampleBoard = TaskBoard(sprintName: "Спринт 42", columns: [
         TaskColumn(name: "In Progress", tasks: [
             JiraTask(key: "PAY-1287", summary: "Отмена операции после таймаута терминала: повторить запрос статуса", type: "Задача", priority: "High"),
             JiraTask(key: "PAY-1301", summary: "Чек при частичной выдаче", type: "Ошибка", priority: "Highest"),

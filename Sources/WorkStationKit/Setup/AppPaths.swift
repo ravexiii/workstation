@@ -48,6 +48,8 @@ public struct AppPaths: Sendable {
     public var mailSetupNeededFile: URL { supportDirectory.appendingPathComponent("mail-setup-needed") }
     /** Профиль компании: адреса по умолчанию, цвет, тексты. */
     public var profileFile: URL { supportDirectory.appendingPathComponent("profile.json") }
+    /** Остров у выреза: показывать ли и на каком экране. */
+    public var islandSettingsFile: URL { supportDirectory.appendingPathComponent("island.json") }
     public var launchAgentFile: URL { home.appendingPathComponent("Library/LaunchAgents/\(product.launchAgentLabel).plist") }
     public var logFile: URL { home.appendingPathComponent("Library/Logs/\(product.directoryName).log") }
     public var claudeFiles: ClaudeFiles {

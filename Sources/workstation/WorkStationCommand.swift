@@ -46,6 +46,8 @@ struct WorkStationCommand {
         }
         #if DEBUG
         if arguments.first == "snapshot-window", arguments.count == 2 { DebugSnapshot.run(to: arguments[1], paths: paths) }
+        if arguments.first == "snapshot-island", arguments.count == 2 { DebugIsland.snapshot(to: arguments[1]) }
+        if arguments.first == "island-demo" { DebugIsland.runDemo() }
         #endif
         Task {
             do {

@@ -41,6 +41,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var mailServer: String?
     @Published private(set) var profile = CompanyProfile.neutral
     @Published private(set) var isClaudeConnected = false
+    @Published private(set) var islandSettings = IslandSettings.standard
     @Published private(set) var isBusy = false
     @Published var result: ActionResult?
     /** Профиль, который ждёт подтверждения: импорт покажет его серверы перед сохранением. */
@@ -118,6 +119,8 @@ final class AppModel: ObservableObject {
         if server != mailServer { mailServer = server }
         let connected = claudeSettings().map { hasClaudeIntegration($0, binary: paths.installedBinary) } ?? false
         if connected != isClaudeConnected { isClaudeConnected = connected }
+        let island = loadIslandSettings(paths: paths)
+        if island != islandSettings { islandSettings = island }
     }
 
     // MARK: - Доска
@@ -330,6 +333,17 @@ final class AppModel: ObservableObject {
             result = ActionResult(text: "Хуки Claude Code убраны.", isError: false)
         } catch {
             result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - Остров у выреза
+
+    func saveIsland(_ settings: IslandSettings) {
+        do {
+            try saveIslandSettings(settings, paths: paths)
+            islandSettings = settings
+        } catch {
+            result = ActionResult(text: "Не сохранено: \(error.localizedDescription)", isError: true)
         }
     }
 

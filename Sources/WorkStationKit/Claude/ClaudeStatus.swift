@@ -38,17 +38,33 @@ public struct ClaudeActivity: Equatable, Sendable {
     public let state: SessionState
     public let project: String?
     public let otherSessions: Int
+
+    public init(state: SessionState, project: String?, otherSessions: Int) {
+        self.state = state
+        self.project = project
+        self.otherSessions = otherSessions
+    }
 }
 
 /** Окно лимита подписки (5 часов или неделя), как в /usage. */
 public struct UsageLimit: Equatable, Sendable {
     public let usedPercent: Int
     public let resetsAt: Date
+
+    public init(usedPercent: Int, resetsAt: Date) {
+        self.usedPercent = usedPercent
+        self.resetsAt = resetsAt
+    }
 }
 
 public struct ContextUsage: Equatable, Sendable {
     public let usedPercent: Int
     public let model: String?
+
+    public init(usedPercent: Int, model: String?) {
+        self.usedPercent = usedPercent
+        self.model = model
+    }
 }
 
 /** Статусы компонента на Statuspage. */

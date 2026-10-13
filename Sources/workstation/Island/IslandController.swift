@@ -1,0 +1,294 @@
+import AppKit
+import Combine
+import SwiftUI
+import WorkStationKit
+
+// Панель с запасом под раскрытый остров и его тень; всё прозрачное пропускает щелчки
+private let panelSize = NSSize(width: 520, height: 240)
+// Курсор ближе этого к острову — опрос частый, чтобы наведение ощущалось сразу (сама частота — islandPollInterval)
+private let nearZone: CGFloat = 120
+// Ни мыши, ни клавиатуры столько времени — за Mac никого, остров прячется
+private let awayAfter: TimeInterval = 3 * 60
+private let growAnimation = Animation.spring(response: 0.45, dampingFraction: 0.72)
+private let shrinkAnimation = Animation.timingCurve(0.45, 0, 0.2, 1, duration: 0.3)
+private let reducedAnimation = Animation.easeInOut(duration: 0.2)
+
+/** Почему остров на паузе: блокировка и сон экрана приходят отдельно и снимаются каждый своим событием. */
+private enum PauseReason {
+    case locked
+    case asleep
+}
+
+/** Куда ведут строки раскрытого острова. */
+struct IslandActions {
+    let expand: () -> Void
+    let openClaude: () -> Void
+    let openMail: () -> Void
+    let openBoard: () -> Void
+}
+
+/**
+ * Остров у выреза: держит панель на нужном экране, по курсору решает, тонкий остров или раскрытый, и переводит
+ * то, что знает AppModel, в настроение маскота. Опрос курсора не требует разрешений «Универсального доступа».
+ * Выключен в настройках или экран заблокирован — таймера нет совсем.
+ */
+@MainActor
+final class IslandController {
+    private let model: AppModel
+    private let window: MainWindow?
+    private let state: IslandState
+    private let panel = IslandPanel(contentSize: panelSize)
+    private let engine = MascotEngine()
+    private var presence = IslandPresence.hidden
+    private var events = MascotEvents.none
+    private var settings: IslandSettings
+    private var screen: NSScreen?
+    private var timer: Timer?
+    private var pollInterval: TimeInterval = 0
+    private var pauseReasons: Set<PauseReason> = []
+    private var subscriptions: Set<AnyCancellable> = []
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+
+    init(model: AppModel, window: MainWindow?) {
+        self.model = model
+        self.window = window
+        settings = model.islandSettings
+        state = IslandState(geometry: IslandGeometry(screenWidth: 0, safeAreaTop: 0, auxiliaryLeftWidth: nil, auxiliaryRightWidth: nil, menuBarHeight: 0))
+        let root = IslandView(state: state, model: model, actions: makeActions())
+        panel.contentView = FirstClickHostingView(rootView: root)
+        observeModel()
+        observeSystem()
+        relocate()
+        applySettings(settings)
+    }
+
+    /** Что сейчас на экране — для лога демо. */
+    var mode: IslandMode { state.mode }
+
+    // MARK: - Настройки и экран
+
+    private func applySettings(_ newSettings: IslandSettings) {
+        let isDisplayChanged = newSettings.display != settings.display
+        settings = newSettings
+        if isDisplayChanged { relocate() }
+        guard settings.isEnabled else {
+            stopPolling()
+            apply(.hidden)
+            panel.orderOut(nil)
+            return
+        }
+        panel.orderFrontRegardless()
+        startPolling(interval: islandPollInterval(mode: state.mode, isPointerNear: true, isMascotMoving: false))
+        // Первый шаг — сразу: остров не должен ждать тика, чтобы появиться
+        tick()
+    }
+
+    /** Экран по настройке; подключили или сняли монитор, закрыли крышку — пересчитываем. */
+    private func relocate(pointer: NSPoint = NSEvent.mouseLocation) {
+        let screens = NSScreen.screens
+        let candidates = screens.map { IslandScreenCandidate(hasNotch: $0.safeAreaInsets.top > 0, containsPointer: screenContains($0.frame, pointer)) }
+        guard let index = islandScreenIndex(settings.display, screens: candidates) else { return }
+        let target = screens[index]
+        screen = target
+        let frame = target.frame
+        let geometry = IslandGeometry(
+            screenWidth: frame.width,
+            safeAreaTop: target.safeAreaInsets.top,
+            auxiliaryLeftWidth: target.auxiliaryTopLeftArea?.width,
+            auxiliaryRightWidth: target.auxiliaryTopRightArea?.width,
+            menuBarHeight: frame.maxY - target.visibleFrame.maxY
+        )
+        if geometry != state.geometry { state.geometry = geometry }
+        panel.setFrame(NSRect(x: frame.midX - panelSize.width / 2, y: frame.maxY - panelSize.height, width: panelSize.width, height: panelSize.height), display: true)
+        updateMascotCenter()
+    }
+
+    private func updateMascotCenter() {
+        guard let frame = screen?.frame else { return }
+        state.mascotScreenCenter = state.layout.mascotScreenCenter(centerX: frame.midX, top: frame.maxY)
+    }
+
+    // MARK: - Опрос курсора
+
+    private func startPolling(interval: TimeInterval) {
+        guard pauseReasons.isEmpty, settings.isEnabled else { return }
+        guard timer == nil || interval != pollInterval else { return }
+        timer?.invalidate()
+        pollInterval = interval
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            // Таймер на главном цикле — уже на главном потоке
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        // Небольшой допуск: macOS будит процесс реже, объединяя наши пробуждения с чужими
+        timer.tolerance = interval / 5
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func stopPolling() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func tick() {
+        let pointer = NSEvent.mouseLocation
+        if settings.display == .pointer, presence.mode != .expanded, !(screen.map { screenContains($0.frame, pointer) } ?? false) {
+            relocate(pointer: pointer)
+        }
+        guard let frame = screen?.frame else { return }
+        let now = islandClock()
+        let hover = state.layout.hoverFrame(centerX: frame.midX, top: frame.maxY)
+        apply(presence.next(IslandInput(
+            isEnabled: settings.isEnabled,
+            isUserAway: secondsSinceLastInput() > awayAfter,
+            isPointerInside: hover.contains(pointer),
+            now: now
+        )))
+        updateMood(now: now)
+        let isMascotMoving = stepMascot(now: now, pointer: pointer)
+        let active = state.layout.hoverFrame(centerX: frame.midX, top: frame.maxY)
+        let isOverIsland = state.mode != .hidden && active.contains(pointer)
+        if panel.ignoresMouseEvents == isOverIsland { panel.ignoresMouseEvents = !isOverIsland }
+        let isNear = active.insetBy(dx: -nearZone, dy: -nearZone).contains(pointer)
+        startPolling(interval: islandPollInterval(mode: state.mode, isPointerNear: isNear, isMascotMoving: isMascotMoving))
+    }
+
+    /** Новый кадр маскота — если он изменился. @return нужны ли кадры часто */
+    private func stepMascot(now: TimeInterval, pointer: CGPoint) -> Bool {
+        guard state.mode != .hidden else { return false }
+        let (frame, isMoving) = engine.step(MascotInput(
+            now: now,
+            pointer: pointer,
+            mascotCenter: state.mascotScreenCenter,
+            side: state.layout.mascotSide,
+            mood: state.mood,
+            moodStartedAt: state.moodStartedAt,
+            isExpanded: state.mode == .expanded,
+            isReduceMotion: state.isReduceMotion
+        ))
+        state.mascot.show(frame)
+        return isMoving
+    }
+
+    private func apply(_ next: IslandPresence) {
+        let previous = presence.mode
+        presence = next
+        guard next.mode != previous else { return }
+        let isGrowing = rank(next.mode) > rank(previous)
+        let animation = state.isReduceMotion ? reducedAnimation : (isGrowing ? growAnimation : shrinkAnimation)
+        withAnimation(animation) { state.mode = next.mode }
+        updateMascotCenter()
+    }
+
+    private func rank(_ mode: IslandMode) -> Int {
+        switch mode {
+        case .hidden: return 0
+        case .compact: return 1
+        case .expanded: return 2
+        }
+    }
+
+    private func updateMood(now: TimeInterval) {
+        let mood = mascotMood(claude: model.claude, status: model.status, events: events, now: now)
+        guard mood != state.mood else { return }
+        state.mood = mood
+        state.moodStartedAt = now
+    }
+
+    private func secondsSinceLastInput() -> TimeInterval {
+        // kCGAnyInputEventType: мышь, клавиатура, трекпад — без разрешений
+        guard let anyInput = CGEventType(rawValue: ~0) else { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+    }
+
+    // MARK: - Подписки
+
+    private func observeModel() {
+        model.$claude
+            .sink { [weak self] status in
+                guard let self else { return }
+                events = events.noting(claudeState: status?.activity?.state, now: islandClock())
+            }
+            .store(in: &subscriptions)
+        model.$lastNewMail
+            .dropFirst()
+            .compactMap { $0 }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                events = events.notingNewMail(now: islandClock())
+            }
+            .store(in: &subscriptions)
+        model.$islandSettings
+            .removeDuplicates()
+            .sink { [weak self] newSettings in
+                guard let self, newSettings != settings else { return }
+                applySettings(newSettings)
+            }
+            .store(in: &subscriptions)
+    }
+
+    /** Экран уснул или заблокирован — ни таймера, ни острова; проснулся — всё обратно. */
+    private func observeSystem() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.pause(.asleep) }
+        observe(workspace, NSWorkspace.screensDidWakeNotification) { $0.resume(.asleep) }
+        observe(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.pause(.locked) }
+        observe(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.resume(.locked) }
+        observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification) { $0.relocate() }
+        observe(workspace, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) {
+            $0.state.isReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        }
+    }
+
+    private func observe(_ center: NotificationCenter, _ name: Notification.Name, _ handler: @escaping (IslandController) -> Void) {
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                handler(self)
+            }
+        }
+        observers.append((center, token))
+    }
+
+    private func pause(_ reason: PauseReason) {
+        pauseReasons.insert(reason)
+        stopPolling()
+        apply(.hidden)
+        // Таймер стоит — некому вернуть щелчки окнам под островом, поэтому сразу
+        panel.ignoresMouseEvents = true
+    }
+
+    /** Снова за работу, когда сняты все причины паузы: проснулся, но ещё заблокирован — ждём разблокировки. */
+    private func resume(_ reason: PauseReason) {
+        guard pauseReasons.remove(reason) != nil, pauseReasons.isEmpty else { return }
+        relocate()
+        startPolling(interval: islandPollInterval(mode: state.mode, isPointerNear: true, isMascotMoving: false))
+        tick()
+    }
+
+    // MARK: - Действия
+
+    private func makeActions() -> IslandActions {
+        IslandActions(
+            expand: { [weak self] in
+                guard let self else { return }
+                apply(presence.expandedByClick())
+            },
+            openClaude: { [weak self] in self?.openWindow(at: .claude) },
+            openMail: { [weak self] in
+                guard let self else { return }
+                if model.isMailConnected { model.openMailInBrowser() } else { openWindow(at: .mail) }
+            },
+            openBoard: { [weak self] in
+                guard let self else { return }
+                if model.isBoardConfigured { model.openBoardInBrowser() } else { openWindow(at: .settings) }
+            }
+        )
+    }
+
+    private func openWindow(at section: AppSection) {
+        model.section = section
+        window?.show()
+    }
+}

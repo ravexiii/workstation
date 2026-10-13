@@ -1,0 +1,157 @@
+import CoreGraphics
+import XCTest
+@testable import WorkStationKit
+
+final class IslandGeometryTests: XCTestCase {
+    // MacBook Pro 16" в разрешении по умолчанию: экран 1728 pt, вырез 185 × 38
+    private let notched = IslandGeometry(screenWidth: 1728, safeAreaTop: 38, auxiliaryLeftWidth: 771.5, auxiliaryRightWidth: 771.5, menuBarHeight: 38)
+    private let external = IslandGeometry(screenWidth: 1920, safeAreaTop: 0, auxiliaryLeftWidth: nil, auxiliaryRightWidth: nil, menuBarHeight: 25)
+
+    func testMeasuresNotchBetweenMenuBarAreas() {
+        XCTAssertTrue(notched.hasNotch)
+        XCTAssertEqual(notched.notchWidth, 185)
+        XCTAssertEqual(notched.barHeight, 38)
+    }
+
+    func testFallsBackToTypicalNotchWhenMacOSDoesNotReportAreas() {
+        let unknown = IslandGeometry(screenWidth: 1728, safeAreaTop: 38, auxiliaryLeftWidth: nil, auxiliaryRightWidth: nil, menuBarHeight: 38)
+        let broken = IslandGeometry(screenWidth: 1728, safeAreaTop: 38, auxiliaryLeftWidth: 900, auxiliaryRightWidth: 900, menuBarHeight: 38)
+
+        XCTAssertEqual(unknown.notchWidth, 185)
+        XCTAssertEqual(broken.notchWidth, 185)
+    }
+
+    func testScreenWithoutNotchGetsThinBarNoTallerThanMenuBar() {
+        let narrowMenuBar = IslandGeometry(screenWidth: 1920, safeAreaTop: 0, auxiliaryLeftWidth: nil, auxiliaryRightWidth: nil, menuBarHeight: 22)
+        // Строка меню прячется сама — высоты у неё нет, а остров всё равно нужен
+        let hiddenMenuBar = IslandGeometry(screenWidth: 1920, safeAreaTop: 0, auxiliaryLeftWidth: nil, auxiliaryRightWidth: nil, menuBarHeight: 0)
+
+        XCTAssertFalse(external.hasNotch)
+        XCTAssertEqual(external.notchWidth, 0)
+        XCTAssertEqual(external.barHeight, 24)
+        XCTAssertEqual(narrowMenuBar.barHeight, 22)
+        XCTAssertEqual(hiddenMenuBar.barHeight, 24)
+    }
+
+    func testHiddenIslandCoversOnlyTheNotchAndIsInvisible() {
+        let layout = IslandLayout(geometry: notched, mode: .hidden)
+
+        XCTAssertFalse(layout.isVisible)
+        XCTAssertEqual(layout.size, CGSize(width: 185, height: 38))
+    }
+
+    func testCompactIslandGrowsOnlyToTheRightLeavingAppMenusFree() {
+        let layout = IslandLayout(geometry: notched, mode: .compact)
+        let frame = layout.frame(centerX: 864, top: 1117)
+
+        XCTAssertTrue(layout.isVisible)
+        XCTAssertEqual(layout.size.height, 38)
+        // Слева от выреза — меню приложения: остров начинается ровно у левого края выреза
+        XCTAssertEqual(frame.minX, 864 - 185 / 2)
+        XCTAssertGreaterThan(frame.maxX, 864 + 185 / 2)
+        // Под камерой ничего не рисуем: маскот и счётчики — правее выреза
+        XCTAssertGreaterThan(layout.mascotCenter.x - layout.mascotSide * 0.4, 185)
+        XCTAssertGreaterThanOrEqual(layout.accessoryFrame.minX, layout.mascotCenter.x + layout.mascotSide * 0.4)
+        XCTAssertLessThanOrEqual(layout.accessoryFrame.maxX, layout.size.width)
+        XCTAssertLessThanOrEqual(layout.mascotSide, 38)
+    }
+
+    func testExpandedIslandShowsSummaryBelowTheNotch() {
+        let compact = IslandLayout(geometry: notched, mode: .compact)
+        let layout = IslandLayout(geometry: notched, mode: .expanded)
+
+        XCTAssertEqual(layout.contentTop, 38)
+        XCTAssertGreaterThan(layout.size.width, compact.size.width)
+        XCTAssertGreaterThan(layout.size.height, 38 + 100)
+        XCTAssertGreaterThan(layout.mascotSide, compact.mascotSide * 2)
+        XCTAssertGreaterThan(layout.mascotCenter.y - layout.mascotSide / 2, layout.contentTop - 1)
+    }
+
+    func testBarWithoutNotchKeepsMascotAndCountersSideBySide() {
+        let layout = IslandLayout(geometry: external, mode: .compact)
+
+        XCTAssertEqual(layout.size.height, 24)
+        XCTAssertLessThanOrEqual(layout.mascotSide, 24)
+        XCTAssertGreaterThanOrEqual(layout.accessoryFrame.minX, layout.mascotCenter.x + layout.mascotSide / 2)
+        // Без выреза полоса не должна перехватывать щелчки по окну прямо под строкой меню
+        XCTAssertEqual(layout.hoverMargin, 0)
+    }
+
+    func testFramesAreAnchoredToTopCenterOfScreen() {
+        let layout = IslandLayout(geometry: notched, mode: .expanded)
+
+        let frame = layout.frame(centerX: 864, top: 1117)
+        let mascot = layout.mascotScreenCenter(centerX: 864, top: 1117)
+
+        XCTAssertEqual(frame.midX, 864)
+        XCTAssertEqual(frame.maxY, 1117)
+        XCTAssertEqual(mascot.x, frame.minX + layout.mascotCenter.x)
+        XCTAssertEqual(mascot.y, 1117 - layout.mascotCenter.y)
+        XCTAssertTrue(layout.hoverFrame(centerX: 864, top: 1117).contains(frame))
+        XCTAssertEqual(IslandLayout(geometry: notched, mode: .hidden).frame(centerX: 864, top: 1117).midX, 864)
+        XCTAssertEqual(IslandLayout(geometry: external, mode: .compact).frame(centerX: 960, top: 1080).midX, 960)
+    }
+
+    func testPicksScreenForEachDisplayChoice() {
+        let screens = [
+            IslandScreenCandidate(hasNotch: false, containsPointer: false),
+            IslandScreenCandidate(hasNotch: true, containsPointer: false),
+            IslandScreenCandidate(hasNotch: false, containsPointer: true),
+        ]
+
+        XCTAssertEqual(islandScreenIndex(.notch, screens: screens), 1)
+        XCTAssertEqual(islandScreenIndex(.menuBar, screens: screens), 0)
+        XCTAssertEqual(islandScreenIndex(.pointer, screens: screens), 2)
+    }
+
+    func testFallsBackToMenuBarScreenWhenLidIsClosed() {
+        let screens = [IslandScreenCandidate(hasNotch: false, containsPointer: false)]
+
+        XCTAssertEqual(islandScreenIndex(.notch, screens: screens), 0)
+        XCTAssertEqual(islandScreenIndex(.pointer, screens: screens), 0)
+        XCTAssertNil(islandScreenIndex(.notch, screens: []))
+    }
+
+    func testPointerPushedToTopEdgeIsOverIsland() {
+        // На верхнем ряду пикселей NSEvent.mouseLocation.y равен верхнему краю экрана — туда курсор и «докидывают»
+        for (geometry, centerX, top) in [(notched, CGFloat(864), CGFloat(1117)), (external, 960, 1080)] {
+            for mode in [IslandMode.hidden, .compact, .expanded] {
+                let layout = IslandLayout(geometry: geometry, mode: mode)
+                let frame = layout.frame(centerX: centerX, top: top)
+                XCTAssertTrue(layout.hoverFrame(centerX: centerX, top: top).contains(CGPoint(x: frame.midX, y: top)), "\(mode)")
+            }
+        }
+    }
+
+    func testBarWithoutNotchDoesNotCatchClicksBelowIt() {
+        let layout = IslandLayout(geometry: external, mode: .compact)
+        let frame = layout.frame(centerX: 960, top: 1080)
+
+        XCTAssertFalse(layout.hoverFrame(centerX: 960, top: 1080).contains(CGPoint(x: frame.midX, y: frame.minY - 1)))
+    }
+
+    func testScreenContainsPointerOnItsEdges() {
+        let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+
+        XCTAssertTrue(screenContains(screen, CGPoint(x: 864, y: 1117)))
+        XCTAssertTrue(screenContains(screen, CGPoint(x: 1728, y: 500)))
+        XCTAssertFalse(screenContains(screen, CGPoint(x: 864, y: 1118)))
+    }
+
+    func testCountersKeepRoomWhenNotchWidthIsGuessed() {
+        let guessed = IslandGeometry(screenWidth: 1512, safeAreaTop: 32, auxiliaryLeftWidth: nil, auxiliaryRightWidth: nil, menuBarHeight: 0)
+        let layout = IslandLayout(geometry: guessed, mode: .compact)
+
+        XCTAssertEqual(guessed.barHeight, 32)
+        XCTAssertGreaterThan(layout.accessoryFrame.width, 40)
+    }
+
+    func testPollsOftenOnlyWhenSomethingHappens() {
+        XCTAssertEqual(islandPollInterval(mode: .expanded, isPointerNear: false, isMascotMoving: false), 1.0 / 60)
+        XCTAssertEqual(islandPollInterval(mode: .compact, isPointerNear: true, isMascotMoving: false), 1.0 / 30)
+        XCTAssertEqual(islandPollInterval(mode: .compact, isPointerNear: false, isMascotMoving: true), 1.0 / 30)
+        XCTAssertEqual(islandPollInterval(mode: .compact, isPointerNear: false, isMascotMoving: false), 1.0 / 6)
+        // Никого за Mac — только заметить, что человек вернулся
+        XCTAssertEqual(islandPollInterval(mode: .hidden, isPointerNear: true, isMascotMoving: true), 1)
+    }
+}

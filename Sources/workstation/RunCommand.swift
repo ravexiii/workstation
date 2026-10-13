@@ -59,18 +59,18 @@ enum RunCommand {
         let monitor = ClaudeStatusMonitor(claudeDirectory: paths.claudeFiles.claudeDirectory, log: log)
         let mail = MailMonitor(paths: paths, log: log)
         let board = BoardControl(config: config)
-        let (model, window, menu, delegate) = await MainActor.run {
+        let (model, window, menu, delegate, island) = await MainActor.run {
             NSApplication.shared.mainMenu = MainWindow.makeMainMenu()
             let seed = loadCompanyProfile(paths: paths).accentColor ?? defaultSeedColor
-        NSApplication.shared.applicationIconImage = (try? renderAppIcon(size: dockIconSize, seed: seed)).flatMap(NSImage.init(data:))
+            NSApplication.shared.applicationIconImage = (try? renderAppIcon(size: dockIconSize, seed: seed)).flatMap(NSImage.init(data:))
             let model = AppModel(paths: paths, mail: mail, board: board, store: store)
             let window = MainWindow(model: model)
             let delegate = AppDelegate(window: window)
             // Ссылка у NSApplication слабая — держит её defer ниже
             NSApplication.shared.delegate = delegate
-            return (model, window, StatusMenu(model: model, window: window), delegate)
+            return (model, window, StatusMenu(model: model, window: window), delegate, IslandController(model: model, window: window))
         }
-        defer { withExtendedLifetime((menu, delegate)) {} }
+        defer { withExtendedLifetime((menu, delegate, island)) {} }
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask { try await refreshBoard(board, screen: screen, model: model) }
             group.addTask { try await refreshClaude(monitor: monitor, screen: screen, model: model) }

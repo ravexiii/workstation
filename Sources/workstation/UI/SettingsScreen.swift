@@ -39,6 +39,7 @@ struct SettingsScreen: View {
         VStack(alignment: .leading, spacing: 16) {
             ScreenHeader(title: "Настройки")
             JiraSettingsCard(model: model)
+            IslandSettingsCard(model: model)
             ProfileCard(model: model)
             AboutCard(model: model)
         }
@@ -116,6 +117,44 @@ private struct JiraSettingsCard: View {
         email = settings.email ?? ""
         choice = settings.deployment == JiraDeployment(host: settings.baseUrl.host ?? "") ? .automatic
             : (settings.deployment == .cloud ? .cloud : .server)
+    }
+}
+
+/** Остров у выреза: маскот и сводка у верхнего края экрана. */
+private struct IslandSettingsCard: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.m3) private var m3
+
+    var body: some View {
+        MCard(style: .outlined) {
+            VStack(alignment: .leading, spacing: 12) {
+                CardHeader(title: "Остров у выреза", systemImage: "capsule.portrait")
+                Toggle(isOn: Binding(get: { model.islandSettings.isEnabled }, set: { model.saveIsland(model.islandSettings.with(isEnabled: $0)) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Показывать маскота и сводку").font(M3Font.bodyLarge)
+                        Text("У выреза камеры — маскот и счётчики; наведите курсор — Claude, почта и доска. Без выреза — полоса сверху посередине.")
+                            .font(M3Font.bodySmall)
+                            .foregroundStyle(Color(m3.onSurfaceVariant))
+                    }
+                }
+                .toggleStyle(.switch)
+                .tint(Color(m3.primary))
+                Picker("Экран", selection: Binding(get: { model.islandSettings.display }, set: { model.saveIsland(model.islandSettings.with(display: $0)) })) {
+                    ForEach(IslandDisplay.allCases, id: \.self) { Text(displayTitle($0)).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 520)
+                .disabled(!model.islandSettings.isEnabled)
+            }
+        }
+    }
+
+    private func displayTitle(_ display: IslandDisplay) -> String {
+        switch display {
+        case .notch: return "С вырезом"
+        case .menuBar: return "Со строкой меню"
+        case .pointer: return "Где курсор"
+        }
     }
 }
 
