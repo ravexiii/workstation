@@ -38,11 +38,40 @@ public struct ClaudeActivity: Equatable, Sendable {
     public let state: SessionState
     public let project: String?
     public let otherSessions: Int
+    /** Сессия для острова у выреза; nil — нет данных. */
+    public let focus: ClaudeFocus?
+    /** Когда последний раз кончился ход любой из сессий — так остров узнаёт «Claude закончил». */
+    public let lastFinishedAt: Date?
 
-    public init(state: SessionState, project: String?, otherSessions: Int) {
+    public init(state: SessionState, project: String?, otherSessions: Int, focus: ClaudeFocus? = nil, lastFinishedAt: Date? = nil) {
         self.state = state
         self.project = project
         self.otherSessions = otherSessions
+        self.focus = focus
+        self.lastFinishedAt = lastFinishedAt
+    }
+}
+
+/**
+ * Сессия, которую показывает остров: ждущая разрешения, иначе работающая, иначе последняя ждущая. У карточки другой
+ * порядок — «ждёт вас» важнее «работает», а острову важно, что происходит прямо сейчас.
+ */
+public struct ClaudeFocus: Equatable, Sendable {
+    public let state: SessionState
+    public let project: String?
+    /** Что Claude делает или ждёт разрешения сделать: «Edit · CheckoutViewModelTest.kt». */
+    public let action: String?
+    /** Когда начался нынешний ход — с запроса человека. */
+    public let turnStartedAt: Date?
+    /** Последнее событие сессии: смена состояния или вызов инструмента. */
+    public let changedAt: Date
+
+    public init(state: SessionState, project: String?, action: String?, turnStartedAt: Date?, changedAt: Date) {
+        self.state = state
+        self.project = project
+        self.action = action
+        self.turnStartedAt = turnStartedAt
+        self.changedAt = changedAt
     }
 }
 

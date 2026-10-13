@@ -6,7 +6,7 @@ import WorkStationKit
 // Демо листает настроения раз в столько секунд
 private let demoStepInterval: TimeInterval = 4
 private let demoReportDelay: TimeInterval = 0.6
-private let snapshotSize = NSSize(width: 520, height: 300)
+private let snapshotSize = NSSize(width: 640, height: 300)
 // Взгляд на снимках: чуть вправо и вниз — видно и поворот, и глаза
 private let snapshotLook = CGPoint(x: 0.5, y: -0.3)
 private let catSheetScale: CGFloat = 8
@@ -69,6 +69,7 @@ enum DebugIsland {
             for (name, geometry, mode) in [("notch-compact", notched, IslandMode.compact), ("notch-expanded", notched, .expanded), ("bar-compact", external, .compact)] {
                 let state = IslandState(geometry: geometry)
                 state.mode = mode
+                state.isEarLive = true
                 state.mood = mood
                 state.mascot.show(stillFrame(mood: mood))
                 let png = try snapshot(IslandView(state: state, model: model, actions: noActions))
@@ -79,6 +80,19 @@ enum DebugIsland {
             cat.show(stillFrame(mood: mood))
             let big = try snapshot(MascotView(mascot: cat).frame(width: catViewWidth * catSheetScale, height: catViewHeight * catSheetScale))
             try big.write(to: directory.appendingPathComponent("cat-\(mood).png"))
+        }
+        // Живое ушко в каждом состоянии Claude
+        for (claudeState, mood) in [(SessionState.working, MascotMood.working), (.attention, .attention), (.waiting, .idle)] {
+            model.show(claude: claudeSample(claudeState, fiveHour: 74))
+            for (name, geometry) in [("notch", notched), ("bar", external)] {
+                let state = IslandState(geometry: geometry)
+                state.mode = .compact
+                state.isEarLive = true
+                state.mood = mood
+                state.mascot.show(stillFrame(mood: mood))
+                let png = try snapshot(IslandView(state: state, model: model, actions: noActions))
+                try png.write(to: directory.appendingPathComponent("ear-\(claudeState)-\(name).png"))
+            }
         }
         model.show(claude: claudeSample(.attention, fiveHour: 42))
         model.show(newMail: NewMail(sender: "Иванов Пётр", subject: "Отчёт за квартал", receivedAt: Date(), preview: nil))
@@ -161,8 +175,13 @@ private let demoScenes: [DemoScene] = [
 ]
 
 private func claudeSample(_ state: SessionState, fiveHour: Int) -> ClaudeStatus {
-    ClaudeStatus(
-        activity: ClaudeActivity(state: state, project: "jira-lcd", otherSessions: 1),
+    let action = state == .attention ? "Bash · ./gradlew testDebugUnitTest" : "Edit · CheckoutViewModelTest.kt"
+    let focus = ClaudeFocus(
+        state: state, project: "jira-lcd", action: action,
+        turnStartedAt: Date().addingTimeInterval(-102), changedAt: Date()
+    )
+    return ClaudeStatus(
+        activity: ClaudeActivity(state: state, project: "jira-lcd", otherSessions: 1, focus: focus),
         fiveHourLimit: UsageLimit(usedPercent: fiveHour, resetsAt: Date().addingTimeInterval(2 * 3600)),
         weeklyLimit: UsageLimit(usedPercent: 18, resetsAt: Date().addingTimeInterval(4 * 86400)),
         context: ContextUsage(usedPercent: 27, model: "Opus 5.5"),

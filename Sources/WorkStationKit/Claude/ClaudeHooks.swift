@@ -6,6 +6,17 @@ private let statusLineDirectoryName = "statusline"
 // В имя файла идёт session_id из чужого JSON — только безопасные символы
 private let sessionIdCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")
 private let toolKeyLength = 16
+// Ответы на эти вопросы Claude Code дописывает во вход инструмента: подпись вызова после ответа уже другая
+private let answeredInPlaceTools: Set<String> = ["AskUserQuestion"]
+// На остров из команды — только программа и простая подкоманда: в остальном бывают токены, пароли, адреса с логином.
+// Огромную команду (heredoc на мегабайт) целиком не разбираем
+private let maxCommandScan = 500
+private let maxCommandWords = 12
+private let plainProgram = #"^[A-Za-z0-9._+-]{1,40}$"#
+private let plainSubcommand = #"^[A-Za-z][A-Za-z0-9._-]{0,29}$"#
+private let maxTargetLength = 40
+private let maxActionLength = 80
+private let maxToolNameLength = 100
 
 /** Где лежат файлы Claude Code и то, что пишут хуки WorkStation. */
 public struct ClaudeFiles: Sendable {
@@ -104,30 +115,100 @@ private func keptStatusLine(_ payload: [String: Any]) -> [String: Any] {
     return kept
 }
 
-/** Новое содержимое файла сессии; nil — файл не трогать. */
+/**
+ * Новое содержимое файла сессии; nil — файл не трогать. Пока идёт ход, в файле ещё начало хода (since) и что Claude
+ * делает или просит разрешения сделать (action) — их показывает остров у выреза.
+ */
 private func sessionState(_ event: ClaudeHookEvent, payload: [String: Any], previous: [String: Any], now: Date) -> [String: Any]? {
     let at = Int(now.timeIntervalSince1970)
+    let turn = previous.filter { ["since", "action"].contains($0.key) }
     switch event {
     case .permission:
-        return ["state": previous["state"] as? String ?? ClaudeHookEvent.working.rawValue,
-                "at": previous["at"] ?? at,
-                "tool": toolKey(payload)]
+        let pending: [String: Any] = [
+            "state": previous["state"] as? String ?? ClaudeHookEvent.working.rawValue,
+            "at": previous["at"] ?? at,
+            "tool": toolKey(payload),
+        ]
+        let toolName = (payload["tool_name"] as? String).map { String($0.prefix(maxToolNameLength)) }
+        return pending.merging(turn) { current, _ in current }
+            .merging(fields(["toolName": toolName, "action": toolAction(payload)])) { $1 }
     case .attention:
         // Разрешение ждёт тот же вызов, что запомнил PermissionRequest; вопрос MCP-сервера ни к какому вызову не привязан
-        let tool = payload["notification_type"] as? String == "permission_prompt" ? previous["tool"] : nil
+        let isPermission = payload["notification_type"] as? String == "permission_prompt"
+        let pending = isPermission ? fields(["tool": previous["tool"], "toolName": previous["toolName"]]) : [:]
         let state: [String: Any] = ["state": event.rawValue, "at": at]
-        return state.merging(tool.map { ["tool": $0] } ?? [:]) { $1 }
+        return state.merging(turn) { $1 }.merging(pending) { $1 }
     case .toolDone:
-        if previous["state"] as? String == "attention", let pending = previous["tool"] as? String, pending != toolKey(payload) {
+        if previous["state"] as? String == "attention", let pending = previous["tool"] as? String, pending != toolKey(payload),
+           !isAnsweredQuestion(payload, previous: previous) {
             return nil
         }
-        let isInterrupted = payload["is_interrupt"] as? Bool == true
-        return ["state": isInterrupted ? ClaudeHookEvent.waiting.rawValue : ClaudeHookEvent.working.rawValue, "at": at]
-    case .working, .waiting:
-        return ["state": event.rawValue, "at": at]
+        if payload["is_interrupt"] as? Bool == true { return ["state": ClaudeHookEvent.waiting.rawValue, "at": at] }
+        let working: [String: Any] = ["state": ClaudeHookEvent.working.rawValue, "at": at, "since": previous["since"] ?? at]
+        return working.merging(fields(["action": toolAction(payload)])) { $1 }
+    case .working:
+        // Запрос человека — новый ход: с него идёт таймер на острове
+        return ["state": event.rawValue, "at": at, "since": at]
+    case .waiting:
+        // Stop после работы — ход кончился; SessionStart новой сессии — нет. По «finished» остров узнаёт, что
+        // закончила любая из сессий, даже когда другая ещё работает
+        let wasBusy = ["working", "attention"].contains(previous["state"] as? String ?? "")
+        let waiting: [String: Any] = ["state": event.rawValue, "at": at]
+        return wasBusy ? waiting.merging(["finished": at]) { $1 } : waiting
     case .ended:
         return nil
     }
+}
+
+/** Ответили на вопрос, которого ждала сессия, хотя подпись вызова изменилась от дописанных ответов. */
+private func isAnsweredQuestion(_ payload: [String: Any], previous: [String: Any]) -> Bool {
+    guard let name = payload["tool_name"] as? String, answeredInPlaceTools.contains(name) else { return false }
+    return previous["toolName"] as? String == name
+}
+
+/** Только заданные значения: nil в словарь не попадает. */
+private func fields(_ values: [String: Any?]) -> [String: Any] {
+    values.compactMapValues { $0 }
+}
+
+/**
+ * «gradlew testDebugUnitTest» из «API_KEY=… ./gradlew testDebugUnitTest --tests x && curl …»: переменные окружения
+ * пропускаются, от программы — только имя, подкоманда — только простое слово. nil — показывать нечего.
+ */
+private func commandSummary(_ command: String) -> String? {
+    let words = command.prefix(maxCommandScan).split(whereSeparator: \.isWhitespace).prefix(maxCommandWords).map(String.init)
+    guard let index = words.firstIndex(where: { !$0.contains("=") }) else { return nil }
+    let program = URL(fileURLWithPath: words[index]).lastPathComponent
+    guard matches(program, plainProgram) else { return nil }
+    let next = words.dropFirst(index + 1).first
+    guard let subcommand = next, matches(subcommand, plainSubcommand) else { return program }
+    return "\(program) \(subcommand)"
+}
+
+private func matches(_ text: String, _ pattern: String) -> Bool {
+    text.range(of: pattern, options: .regularExpression) != nil
+}
+
+/** «Edit · CheckoutViewModelTest.kt», «Bash · gradlew test»: инструмент и коротко, над чем он. */
+private func toolAction(_ payload: [String: Any]) -> String? {
+    guard let tool = payload["tool_name"] as? String, !tool.isEmpty else { return nil }
+    // mcp__server__tool — достаточно имени самого инструмента
+    let name = tool.components(separatedBy: "__").last.flatMap { $0.isEmpty ? nil : $0 } ?? tool
+    let target = actionTarget(payload["tool_input"] as? [String: Any] ?? [:])
+    return String((target.map { "\(name) · \($0)" } ?? name).prefix(maxActionLength))
+}
+
+private func actionTarget(_ input: [String: Any]) -> String? {
+    if let path = (input["file_path"] ?? input["notebook_path"]) as? String, !path.isEmpty {
+        return URL(fileURLWithPath: path).lastPathComponent
+    }
+    if let command = input["command"] as? String { return commandSummary(command) }
+    if let host = (input["url"] as? String).flatMap(URL.init(string:))?.host { return host }
+    // Поисковый запрос не показываем: в нём бывает что угодно личное
+    for key in ["pattern", "description"] {
+        if let text = input[key] as? String, !text.isEmpty { return String(text.prefix(maxTargetLength)) }
+    }
+    return nil
 }
 
 /** У PermissionRequest нет tool_use_id, поэтому вызов узнаётся по инструменту и аргументам. */

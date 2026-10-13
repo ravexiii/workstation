@@ -12,6 +12,17 @@ final class MascotMoodTests: XCTestCase {
         XCTAssertEqual(mood(claude: status(.working)), .working)
     }
 
+    func testWorksWhenAnySessionWorksEvenIfAnotherWaits() {
+        let busy = ClaudeStatus(
+            activity: ClaudeActivity(state: .waiting, project: "old", otherSessions: 1, focus: ClaudeFocus(
+                state: .working, project: "app", action: nil, turnStartedAt: nil, changedAt: Date()
+            )),
+            fiveHourLimit: nil, weeklyLimit: nil, context: nil, service: nil
+        )
+
+        XCTAssertEqual(mood(claude: busy), .working)
+    }
+
     func testPermissionRequestBeatsEverythingElse() {
         let events = MascotEvents.none
             .noting(claudeState: .working, now: 0)
@@ -28,6 +39,24 @@ final class MascotMoodTests: XCTestCase {
 
         XCTAssertEqual(mood(claude: status(.waiting), events: events, now: 12), .finished)
         XCTAssertEqual(mood(claude: status(.waiting), events: events, now: 15), .idle)
+    }
+
+    func testOneSessionFinishingWhileAnotherWorksIsFinished() {
+        // Сессия A закончила, B работает: состояние острова — всё ещё «работает», но ход A кончился
+        let (watch, didFinish) = FinishWatch.initial.observing(nil).watch.observing(Date(timeIntervalSince1970: 100))
+        let events = MascotEvents.none.noting(claudeState: .working, now: 0).noting(claudeState: .working, didFinish: didFinish, now: 5)
+
+        XCTAssertTrue(didFinish)
+        XCTAssertEqual(events.finishedAt, 5)
+        XCTAssertFalse(watch.observing(Date(timeIntervalSince1970: 100)).didFinish)
+    }
+
+    func testFinishesSeenBeforeLaunchAreNotCelebrated() {
+        let first = FinishWatch.initial.observing(Date(timeIntervalSince1970: 100))
+
+        XCTAssertFalse(first.didFinish)
+        XCTAssertTrue(first.watch.observing(Date(timeIntervalSince1970: 200)).didFinish)
+        XCTAssertFalse(first.watch.observing(Date(timeIntervalSince1970: 50)).didFinish)
     }
 
     func testClosedSessionOrStillWaitingIsNotFinished() {

@@ -26,7 +26,10 @@ final class ClaudeStatusMonitorTests: XCTestCase {
 
         let status = await makeMonitor().current()
 
-        XCTAssertEqual(status.activity, ClaudeActivity(state: .attention, project: "my-app", otherSessions: 1))
+        XCTAssertEqual(status.activity?.state, .attention)
+        XCTAssertEqual(status.activity?.project, "my-app")
+        XCTAssertEqual(status.activity?.otherSessions, 1)
+        XCTAssertEqual(status.activity?.focus?.state, .attention)
         XCTAssertEqual(status.context, ContextUsage(usedPercent: 55, model: "Opus 5.5"))
         XCTAssertEqual(status.fiveHourLimit, UsageLimit(usedPercent: 30, resetsAt: Date(timeIntervalSince1970: 1_800_003_600)))
         XCTAssertNil(status.weeklyLimit)

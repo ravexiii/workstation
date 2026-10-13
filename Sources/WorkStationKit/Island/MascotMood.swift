@@ -44,9 +44,12 @@ public struct MascotEvents: Equatable, Sendable {
 
     public static let none = MascotEvents(claudeState: nil, finishedAt: nil, newMailAt: nil, attentionAt: nil, lastActivityAt: nil)
 
-    /** Было «работает», стало «ждёт» — Claude закончил. Сессию просто закрыли — не праздник. */
-    public func noting(claudeState state: SessionState?, now: TimeInterval) -> MascotEvents {
-        let isFinished = claudeState == .working && state == .waiting
+    /**
+     * Было «работает», стало «ждёт» — Claude закончил; [didFinish] — закончила другая сессия, пока эта работает
+     * (из FinishWatch). Сессию просто закрыли — не праздник.
+     */
+    public func noting(claudeState state: SessionState?, didFinish: Bool = false, now: TimeInterval) -> MascotEvents {
+        let isFinished = (claudeState == .working && state == .waiting) || didFinish
         // Пока запрос висит, его начало не сдвигается — иначе остров раскрывался бы на каждом опросе
         let attention = state == .attention ? (claudeState == .attention ? attentionAt : now) : nil
         let isChange = state != claudeState || lastActivityAt == nil
@@ -64,9 +67,39 @@ public struct MascotEvents: Equatable, Sendable {
     }
 }
 
+/**
+ * Следит за временем последнего законченного хода любой сессии. Ходы, кончившиеся до запуска WorkStation, не в счёт.
+ */
+public struct FinishWatch: Equatable, Sendable {
+    private let isPrimed: Bool
+    private let latest: Date?
+
+    public static let initial = FinishWatch(isPrimed: false, latest: nil)
+
+    private init(isPrimed: Bool, latest: Date?) {
+        self.isPrimed = isPrimed
+        self.latest = latest
+    }
+
+    /** [finishedAt] — ClaudeActivity.lastFinishedAt. @return новое состояние и кончился ли ход только что */
+    public func observing(_ finishedAt: Date?) -> (watch: FinishWatch, didFinish: Bool) {
+        let isNewer = finishedAt.map { finished in latest.map { finished > $0 } ?? true } ?? false
+        let newest = [latest, finishedAt].compactMap { $0 }.max()
+        return (FinishWatch(isPrimed: true, latest: newest), isPrimed && isNewer)
+    }
+}
+
+/**
+ * Состояние Claude для острова: сессия в фокусе (просит разрешения › работает › ждёт). Одна сессия давно ждёт ввода,
+ * другая работает — кошечка работает.
+ */
+public func islandClaudeState(_ claude: ClaudeStatus?) -> SessionState? {
+    claude?.activity.map { $0.focus?.state ?? $0.state }
+}
+
 /** Самое срочное из того, что знает WorkStation. */
 public func mascotMood(claude: ClaudeStatus?, status: AgentStatus, events: MascotEvents, now: TimeInterval) -> MascotMood {
-    let state = claude?.activity?.state
+    let state = islandClaudeState(claude)
     var moods: [MascotMood] = [.idle]
     if state == .attention { moods.append(.attention) }
     if state == .working { moods.append(.working) }

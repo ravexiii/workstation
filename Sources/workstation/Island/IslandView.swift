@@ -6,6 +6,8 @@ private let compactEarRadius: CGFloat = 8
 private let expandedEarRadius: CGFloat = 14
 private let expandedShadowRadius: CGFloat = 14
 private let contentFadeIn = Animation.easeOut(duration: 0.2).delay(0.12)
+// Ниже этого ушко в одну строку: полоса без выреза — 24 pt, две строки в неё не помещаются
+private let twoLineHeight: CGFloat = 28
 
 /**
  * Остров: чёрная форма у верхнего края, в тонком виде — счётчики, в раскрытом — сводка или оповещение. Под ним
@@ -54,7 +56,7 @@ struct IslandView: View {
         case .hidden:
             EmptyView()
         case .compact:
-            IslandCounters(claude: model.claude, status: model.status, scheme: model.theme.dark)
+            IslandEar(model: model, isLive: state.isEarLive, isSingleLine: layout.accessoryFrame.height < twoLineHeight)
                 .frame(width: layout.accessoryFrame.width, height: layout.accessoryFrame.height)
                 .offset(x: layout.accessoryFrame.minX, y: layout.accessoryFrame.minY)
                 .transition(.opacity.animation(contentFadeIn))

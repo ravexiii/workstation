@@ -8,6 +8,8 @@ final class IslandState: ObservableObject {
     @Published var mode = IslandMode.hidden
     /** Оповещение, раскрывшее остров; есть только в режиме alert. */
     @Published var alert: IslandAlert?
+    /** Claude занят — правое ушко шире: что он делает, таймер, лимиты. */
+    @Published var isEarLive = false
     @Published var mood = MascotMood.idle
     /** Когда началось нынешнее настроение — от этого считаются прыжки и подскоки. */
     @Published var moodStartedAt: TimeInterval = 0
@@ -22,7 +24,7 @@ final class IslandState: ObservableObject {
         self.geometry = geometry
     }
 
-    var layout: IslandLayout { IslandLayout(geometry: geometry, mode: mode) }
+    var layout: IslandLayout { IslandLayout(geometry: geometry, mode: mode, isEarLive: isEarLive) }
 }
 
 /** Монотонное время для острова: не прыгает, если часы Mac перевели. */

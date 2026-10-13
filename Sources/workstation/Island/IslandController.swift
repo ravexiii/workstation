@@ -4,7 +4,8 @@ import SwiftUI
 import WorkStationKit
 
 // Панель с запасом под раскрытый остров, его тень и кошечку под ним; всё прозрачное пропускает щелчки
-private let panelSize = NSSize(width: 520, height: 300)
+// Ширина — под живое ушко: оно справа от выреза, а панель стоит по центру экрана
+private let panelSize = NSSize(width: 640, height: 300)
 // Курсор ближе этого к острову — опрос частый, чтобы наведение ощущалось сразу (сама частота — islandPollInterval)
 private let nearZone: CGFloat = 120
 // Ни мыши, ни клавиатуры столько времени — за Mac никого, остров прячется
@@ -42,6 +43,7 @@ final class IslandController {
     private let engine = MascotEngine()
     private var presence = IslandPresence.hidden
     private var events = MascotEvents.none
+    private var finishWatch = FinishWatch.initial
     private var settings: IslandSettings
     private var screen: NSScreen?
     private var timer: Timer?
@@ -147,6 +149,7 @@ final class IslandController {
             alerts: freshIslandAlerts(events: events, kinds: settings.alerts, now: now)
         )))
         updateMood(now: now)
+        updateEar()
         let mascotFrameInterval = stepMascot(now: now, pointer: pointer)
         let active = state.layout.hoverFrame(centerX: frame.midX, top: frame.maxY)
         let isOverIsland = state.mode != .hidden && active.contains(pointer)
@@ -199,6 +202,13 @@ final class IslandController {
         state.moodStartedAt = now
     }
 
+    /** Ушко шире, пока Claude занят; меняется плавно, как и сам остров. */
+    private func updateEar() {
+        let isLive = isIslandEarLive(model.claude?.activity?.focus, now: Date())
+        guard isLive != state.isEarLive else { return }
+        withAnimation(state.isReduceMotion ? reducedAnimation : growAnimation) { state.isEarLive = isLive }
+    }
+
     private func secondsSinceLastInput() -> TimeInterval {
         // kCGAnyInputEventType: мышь, клавиатура, трекпад — без разрешений
         guard let anyInput = CGEventType(rawValue: ~0) else { return 0 }
@@ -211,7 +221,9 @@ final class IslandController {
         model.$claude
             .sink { [weak self] status in
                 guard let self else { return }
-                events = events.noting(claudeState: status?.activity?.state, now: islandClock())
+                let (watch, didFinish) = finishWatch.observing(status?.activity?.lastFinishedAt)
+                finishWatch = watch
+                events = events.noting(claudeState: islandClaudeState(status), didFinish: didFinish, now: islandClock())
             }
             .store(in: &subscriptions)
         model.$lastNewMail

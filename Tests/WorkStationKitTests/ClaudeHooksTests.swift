@@ -24,6 +24,87 @@ final class ClaudeHooksTests: XCTestCase {
         XCTAssertNil(try session()["tool"])
     }
 
+    func testAnsweredQuestionClearsAttentionThoughAnswersChangeToolInput() throws {
+        // Ответ на AskUserQuestion Claude Code дописывает во вход инструмента — подпись вызова уже не та
+        let question = #"{"session_id": "s-1", "tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Как?"}]}}"#
+        let answered = #"{"session_id": "s-1", "tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Как?"}], "answers": {"Как?": "Так"}}}"#
+        hook(.working, #"{"session_id": "s-1"}"#)
+        hook(.permission, question)
+        hook(.attention, #"{"session_id": "s-1", "notification_type": "permission_prompt"}"#)
+
+        hook(.toolDone, answered)
+
+        XCTAssertEqual(try session()["state"] as? String, "working")
+    }
+
+    func testRemembersWhatClaudeDoesAndSinceWhenForTheIsland() throws {
+        hook(.working, #"{"session_id": "s-1"}"#)
+        let started = try session()["since"] as? Int
+        hook(.toolDone, #"{"session_id": "s-1", "tool_name": "Edit", "tool_input": {"file_path": "/Users/me/app/CheckoutViewModelTest.kt", "old_string": "a"}}"#)
+
+        XCTAssertNotNil(started)
+        XCTAssertEqual(try session()["since"] as? Int, started)
+        XCTAssertEqual(try session()["action"] as? String, "Edit · CheckoutViewModelTest.kt")
+    }
+
+    func testShowsOnlyBeginningOfCommandWaitingForPermission() throws {
+        hook(.working, #"{"session_id": "s-1"}"#)
+        hook(.permission, #"{"session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "./gradlew testDebugUnitTest && curl -H 'Authorization: secret' https://x"}}"#)
+        hook(.attention, #"{"session_id": "s-1", "notification_type": "permission_prompt"}"#)
+
+        // Дальше в команде бывают токены и пароли — на экран только программа и простая подкоманда
+        XCTAssertEqual(try session()["action"] as? String, "Bash · gradlew testDebugUnitTest")
+        XCTAssertNotNil(try session()["since"])
+    }
+
+    func testSecretsAtTheStartOfCommandNeverReachTheIsland() throws {
+        let commands = [
+            "API_KEY=sk-abc npm test": "Bash · npm test",
+            "export TOKEN=xxx": "Bash · export",
+            "psql postgres://user:pw@host/db": "Bash · psql",
+            "mysql -pSecret db": "Bash · mysql",
+            "curl -u user:pw https://x": "Bash · curl",
+            "user:pw@host": "Bash",
+        ]
+        for (command, expected) in commands {
+            let input = ["session_id": "s-1", "tool_name": "Bash", "tool_input": ["command": command]] as [String: Any]
+            hook(.toolDone, String(decoding: try JSONSerialization.data(withJSONObject: input), as: UTF8.self))
+            XCTAssertEqual(try session()["action"] as? String, expected, command)
+        }
+    }
+
+    func testOddToolNamesAreNotStored() throws {
+        hook(.permission, #"{"session_id": "s-1", "tool_name": {"nested": [1, 2]}, "tool_input": {}}"#)
+
+        XCTAssertNil(try session()["toolName"])
+        XCTAssertNil(try session()["action"])
+    }
+
+    func testInterruptForgetsTimer() throws {
+        hook(.working, #"{"session_id": "s-1"}"#)
+        hook(.toolDone, #"{"session_id": "s-1", "tool_name": "Bash", "tool_input": {}, "is_interrupt": true}"#)
+
+        XCTAssertNil(try session()["since"])
+    }
+
+    func testMarksFinishedTurnButNotNewSession() throws {
+        hook(.waiting, #"{"session_id": "s-1"}"#)
+        XCTAssertNil(try session()["finished"])
+
+        hook(.working, #"{"session_id": "s-1"}"#)
+        hook(.waiting, #"{"session_id": "s-1"}"#)
+        XCTAssertEqual(try session()["finished"] as? Int, Int(now.timeIntervalSince1970))
+    }
+
+    func testFinishedTurnForgetsTimerAndAction() throws {
+        hook(.working, #"{"session_id": "s-1"}"#)
+        hook(.toolDone, read)
+        hook(.waiting, #"{"session_id": "s-1"}"#)
+
+        XCTAssertNil(try session()["since"])
+        XCTAssertNil(try session()["action"])
+    }
+
     func testPermissionRequestAloneKeepsState() throws {
         hook(.waiting, #"{"session_id": "s-1"}"#)
         hook(.permission, bash)
@@ -52,7 +133,7 @@ final class ClaudeHooksTests: XCTestCase {
 
         XCTAssertEqual(try session()["cwd"] as? String, "/Users/me/my-app")
         XCTAssertEqual(readSessionRecords(in: files.sessionsDirectory),
-                       [SessionRecord(id: "s-1", state: "working", cwd: "/Users/me/my-app", at: now.timeIntervalSince1970)])
+                       [SessionRecord(id: "s-1", state: "working", cwd: "/Users/me/my-app", at: now.timeIntervalSince1970, since: now.timeIntervalSince1970)])
     }
 
     func testSessionEndRemovesSessionAndBrokenInputIsIgnored() throws {

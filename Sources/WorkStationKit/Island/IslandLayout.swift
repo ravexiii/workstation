@@ -1,7 +1,13 @@
 import CoreGraphics
+import Foundation
 
-// Тонкий остров растёт только вправо от выреза: слева — меню приложения, у IDE оно доходит до самого выреза
+// Тонкий остров растёт только вправо от выреза: слева — меню приложения, у IDE оно доходит до самого выреза.
+// Пока Claude занят, ушко «живое» — шире: что делает, таймер хода, лимиты и почта
 private let earWidth: CGFloat = 72
+private let liveEarWidth: CGFloat = 200
+private let liveBarWidth: CGFloat = 236
+// Только что закончивший Claude ещё столько времени держит ушко живым: «жду ввода»
+private let liveAfterFinish: TimeInterval = 10 * 60
 private let earPadding: CGFloat = 8
 // Без выреза: счётчики в полосе посередине сверху
 private let barWidth: CGFloat = 112
@@ -62,11 +68,14 @@ public struct IslandLayout: Equatable, Sendable {
     public let contentTop: CGFloat
     public let hoverMargin: CGFloat
 
-    public init(geometry: IslandGeometry, mode: IslandMode) {
+    /** [isEarLive] — из isIslandEarLive: тонкий остров шире, со строкой о том, что делает Claude. */
+    public init(geometry: IslandGeometry, mode: IslandMode, isEarLive: Bool = false) {
         let bar = geometry.barHeight
+        let ear = isEarLive ? liveEarWidth : earWidth
+        let barWidth = isEarLive ? liveBarWidth : barWidth
         hoverMargin = geometry.hasNotch || mode == .expanded || mode == .alert ? notchHoverMargin : 0
         contentTop = bar
-        offsetX = mode == .compact && geometry.hasNotch ? earWidth / 2 : 0
+        offsetX = mode == .compact && geometry.hasNotch ? ear / 2 : 0
         switch (mode, geometry.hasNotch) {
         case (.hidden, _):
             // Невидимый, но наведение на это место открывает остров: без выреза — полоса посередине сверху
@@ -76,11 +85,11 @@ public struct IslandLayout: Equatable, Sendable {
             mascotScale = geometry.hasNotch ? notchCatScale : barCatScale
             accessoryFrame = .zero
         case (.compact, true):
-            size = CGSize(width: geometry.notchWidth + earWidth, height: bar)
+            size = CGSize(width: geometry.notchWidth + ear, height: bar)
             bottomRadius = compactRadius
             isVisible = true
             mascotScale = notchCatScale
-            accessoryFrame = CGRect(x: geometry.notchWidth + earPadding, y: 0, width: earWidth - 2 * earPadding, height: bar)
+            accessoryFrame = CGRect(x: geometry.notchWidth + earPadding, y: 0, width: ear - 2 * earPadding, height: bar)
         case (.compact, false):
             size = CGSize(width: barWidth, height: bar)
             bottomRadius = bar / 2
@@ -122,5 +131,14 @@ public struct IslandLayout: Equatable, Sendable {
     /** Глаза кошечки на экране — оттуда она смотрит на курсор. */
     public func mascotScreenCenter(centerX: CGFloat, top: CGFloat) -> CGPoint {
         CGPoint(x: frame(centerX: centerX, top: top).minX + mascotAnchor.x, y: top - size.height - catEyesBelowEdge * mascotScale)
+    }
+}
+
+/** Ушко живое, пока Claude работает или просит разрешения и ещё недолго после того, как закончил. */
+public func isIslandEarLive(_ focus: ClaudeFocus?, now: Date) -> Bool {
+    guard let focus else { return false }
+    switch focus.state {
+    case .working, .attention: return true
+    case .waiting: return now.timeIntervalSince(focus.changedAt) < liveAfterFinish
     }
 }

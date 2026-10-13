@@ -54,6 +54,35 @@ final class IslandGeometryTests: XCTestCase {
         XCTAssertLessThanOrEqual(layout.accessoryFrame.maxX, layout.size.width)
     }
 
+    func testEarWidensWhileClaudeIsBusyButStaysRightOfNotch() {
+        let quiet = IslandLayout(geometry: notched, mode: .compact)
+        let live = IslandLayout(geometry: notched, mode: .compact, isEarLive: true)
+        let liveBar = IslandLayout(geometry: external, mode: .compact, isEarLive: true)
+
+        XCTAssertGreaterThan(live.size.width, quiet.size.width + 80)
+        XCTAssertEqual(live.frame(centerX: 864, top: 1117).minX, 864 - 185 / 2)
+        XCTAssertGreaterThan(live.accessoryFrame.width, 150)
+        XCTAssertEqual(live.mascotScreenCenter(centerX: 864, top: 1117).x, 864)
+        XCTAssertGreaterThan(liveBar.size.width, IslandLayout(geometry: external, mode: .compact).size.width)
+        XCTAssertEqual(liveBar.frame(centerX: 960, top: 1080).midX, 960)
+        // Раскрытому острову всё равно
+        XCTAssertEqual(IslandLayout(geometry: notched, mode: .expanded, isEarLive: true), IslandLayout(geometry: notched, mode: .expanded))
+    }
+
+    func testEarIsLiveWhileClaudeWorksAsksOrJustFinished() {
+        let now = Date()
+        func focus(_ state: SessionState, minutesAgo: Double) -> ClaudeFocus {
+            ClaudeFocus(state: state, project: nil, action: nil, turnStartedAt: nil, changedAt: now.addingTimeInterval(-minutesAgo * 60))
+        }
+
+        XCTAssertTrue(isIslandEarLive(focus(.working, minutesAgo: 25), now: now))
+        XCTAssertTrue(isIslandEarLive(focus(.attention, minutesAgo: 5), now: now))
+        XCTAssertTrue(isIslandEarLive(focus(.waiting, minutesAgo: 9), now: now))
+        XCTAssertFalse(isIslandEarLive(focus(.waiting, minutesAgo: 10), now: now))
+        XCTAssertFalse(isIslandEarLive(focus(.waiting, minutesAgo: 11), now: now))
+        XCTAssertFalse(isIslandEarLive(nil, now: now))
+    }
+
     func testCatHangsUnderNotchInScreenCenter() {
         let layout = IslandLayout(geometry: notched, mode: .compact)
         let frame = layout.frame(centerX: 864, top: 1117)
