@@ -1,0 +1,368 @@
+import AppKit
+import WorkStationKit
+
+// Ключ задачи Jira: PROJ-123. Другое в адрес браузера не подставляем
+private let issueKeyPattern = #"^[A-Z][A-Z0-9_]+-[0-9]+$"#
+
+/** Итог последнего действия — плашка внизу окна. */
+struct ActionResult: Equatable {
+    let text: String
+    let isError: Bool
+}
+
+/** Разделы окна — пункты боковой навигации. */
+enum AppSection: String, CaseIterable, Identifiable {
+    case overview
+    case board
+    case mail
+    case claude
+    case lcd
+    case settings
+
+    var id: String { rawValue }
+}
+
+/**
+ * Состояние для меню и окна и всё, что они умеют. Вход в почту — одна попытка на нажатие: пароль, который почта
+ * не приняла, не сохраняется и сам не повторяется. Секреты сохраняются только после успешной проверки.
+ */
+@MainActor
+final class AppModel: ObservableObject {
+    @Published private(set) var status = AgentStatus()
+    @Published private(set) var lcd = LcdConnection.searching
+    @Published private(set) var taskBoard: TaskBoard?
+    @Published private(set) var claude: ClaudeStatus?
+    @Published private(set) var lastNewMail: NewMail?
+    /** Страницы, которые сейчас на LCD (или были бы на нём) — превью в окне. */
+    @Published private(set) var lcdPages: [NSImage] = []
+    @Published private(set) var boardSettings: BoardSettings?
+    @Published private(set) var mailLogin: String?
+    /** Сервер почты для поля в окне: подключённый или из профиля компании. */
+    @Published private(set) var mailServer: String?
+    @Published private(set) var profile = CompanyProfile.neutral
+    @Published private(set) var isClaudeConnected = false
+    @Published private(set) var isBusy = false
+    @Published var result: ActionResult?
+    /** Профиль, который ждёт подтверждения: импорт покажет его серверы перед сохранением. */
+    @Published var pendingProfile: CompanyProfile?
+    @Published var section = AppSection.overview
+
+    /** Меню перерисовывает значок, когда нужен вход. */
+    var onStatusChange: (() -> Void)?
+
+    private let paths: AppPaths
+    private let mail: MailMonitor
+    private let board: BoardControl
+    private let store: LcdContentStore
+    private var lcdPagesVersion = -1
+
+    init(paths: AppPaths, mail: MailMonitor, board: BoardControl, store: LcdContentStore) {
+        self.paths = paths
+        self.mail = mail
+        self.board = board
+        self.store = store
+        reloadSettings()
+    }
+
+    var isMailConnected: Bool { mailLogin != nil }
+    var isBoardConfigured: Bool { boardSettings != nil }
+    var theme: MaterialTheme { MaterialTheme(seed: profile.accentColor ?? defaultSeedColor) }
+
+    // MARK: - Что прислали циклы агента
+
+    func show(board state: BoardState) {
+        status.board = state
+        onStatusChange?()
+    }
+
+    func show(taskBoard newBoard: TaskBoard) {
+        if newBoard != taskBoard { taskBoard = newBoard }
+    }
+
+    func show(mail mailStatus: MailStatus?) {
+        status.mail = mailStatus.map(MailState.status) ?? .notConnected
+        reloadSettings()
+        onStatusChange?()
+    }
+
+    func show(newMail: NewMail) {
+        lastNewMail = newMail
+    }
+
+    func show(claude newStatus: ClaudeStatus) {
+        if newStatus != claude { claude = newStatus }
+    }
+
+    /** Раз в секунду: LCD, флаг скрытой доски и превью страниц — без сети, перерисовка только при изменении. */
+    func updateLocalState() {
+        let connection = store.connection
+        if connection != lcd { lcd = connection }
+        let isHidden = isBoardHidden(paths: paths)
+        if isHidden != status.isBoardHidden { status.isBoardHidden = isHidden }
+        let preview = store.pagesForPreview()
+        if preview.version != lcdPagesVersion {
+            lcdPagesVersion = preview.version
+            lcdPages = preview.pages.compactMap(NSImage.init(data:))
+        }
+    }
+
+    func reloadSettings() {
+        let settings = try? loadBoardSettings(paths: paths)
+        if settings != boardSettings { boardSettings = settings }
+        let mailSettings = currentMailSettings()
+        let login = mailSettings?.login
+        if login != mailLogin { mailLogin = login }
+        let loaded = loadCompanyProfile(paths: paths)
+        if loaded != profile { profile = loaded }
+        let server = (mailSettings?.serverUrl ?? loaded.mail.serverUrl)?.absoluteString
+        if server != mailServer { mailServer = server }
+        let connected = claudeSettings().map { hasClaudeIntegration($0, binary: paths.installedBinary) } ?? false
+        if connected != isClaudeConnected { isClaudeConnected = connected }
+    }
+
+    // MARK: - Доска
+
+    /**
+     * Доска из ссылки и токен: сначала проверка — доска должна открыться, — и только потом сохранение.
+     * Пустой токен — оставить сохранённый для этой же Jira. @return сохранено ли — тогда поле токена можно очистить
+     */
+    func saveBoard(url: String, deployment: JiraDeployment?, email: String, token: String) async -> Bool {
+        guard !isBusy else { return false }
+        let settings: BoardSettings
+        do {
+            let parsed = try parseBoardUrl(url)
+            let chosen = deployment.map(parsed.with(deployment:)) ?? parsed
+            settings = chosen.deployment == .cloud ? chosen.with(email: nonBlankText(email)) : chosen
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+            return false
+        }
+        if settings.deployment == .cloud, settings.email?.contains("@") != true {
+            result = ActionResult(text: "Для Jira Cloud нужна почта учётки Atlassian", isError: true)
+            return false
+        }
+        let tokens = KeychainTokenStore()
+        guard let token = nonBlankText(token) ?? (try? tokens.load(account: tokenAccount(settings))) ?? nil else {
+            result = ActionResult(text: settings.deployment == .cloud ? "Нужен API-токен Atlassian" : "Нужен токен Jira", isError: true)
+            return false
+        }
+        isBusy = true
+        defer { isBusy = false }
+        result = ActionResult(text: "Открываю доску…", isError: false)
+        do {
+            let config = JiraConfig(board: settings, token: token)
+            let loaded = try await makeTaskSource(config).loadBoard()
+            try tokens.save(token, account: tokenAccount(settings))
+            try saveBoardSettings(settings, paths: paths)
+            board.use(config)
+            show(taskBoard: loaded)
+            reloadSettings()
+            log("Jira: доска из окна — \(settings.summary)")
+            result = ActionResult(text: "Доска открылась: задач \(loaded.taskCount).", isError: false)
+            return true
+        } catch {
+            result = ActionResult(text: "Не сохранено: \(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func setBoardShown(_ isShown: Bool) {
+        guard isShown == isBoardHidden(paths: paths) else { return }
+        do {
+            try toggleBoardHidden(paths: paths)
+            updateLocalState()
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    func refreshNow() {
+        board.requestRefresh()
+        Task { await mail.requestRefresh() }
+        result = ActionResult(text: "Обновляю доску и почту…", isError: false)
+    }
+
+    /** Задача в браузере — только если ключ похож на ключ Jira: адрес собираем сами. */
+    func openTask(_ key: String) {
+        guard let base = boardSettings?.baseUrl, key.range(of: issueKeyPattern, options: .regularExpression) != nil else { return }
+        NSWorkspace.shared.open(base.appendingPathComponent("browse").appendingPathComponent(key))
+    }
+
+    func openBoardInBrowser() {
+        guard let settings = boardSettings,
+              var components = URLComponents(url: settings.baseUrl.appendingPathComponent("secure/RapidBoard.jspa"), resolvingAgainstBaseURL: false)
+        else { return }
+        components.queryItems = [URLQueryItem(name: "rapidView", value: String(settings.boardId))]
+            + settings.quickFilterIds.map { URLQueryItem(name: "quickFilter", value: String($0)) }
+        components.url.map { _ = NSWorkspace.shared.open($0) }
+    }
+
+    // MARK: - Почта
+
+    /** @return вошли ли — тогда поле пароля можно очистить */
+    func logInToMail(server: String, login: String, password: String) async -> Bool {
+        guard !isBusy, !password.isEmpty else { return false }
+        let previous = currentMailSettings()
+        let settings: MailSettings
+        do {
+            let fullLogin = mailLoginWithDomain(try parseMailLogin(login), defaultDomain: profile.mail.loginDomain)
+            settings = MailSettings(serverUrl: try parseMailUrl(server), login: fullLogin)
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+            return false
+        }
+        isBusy = true
+        defer { isBusy = false }
+        result = ActionResult(text: "Проверяю вход в почту…", isError: false)
+        do {
+            let count = try await MailClient(settings: settings, password: password).unreadCount(excluding: profile.mail.exclude)
+            try saveMailLogin(settings, previous: previous, paths: paths) {
+                try KeychainTokenStore.mailPasswords.save(password, account: mailPasswordAccount(settings))
+            }
+            await mail.requestRefresh()
+            log("Почта: вход из окна — \(settings.summary)")
+            reloadSettings()
+            result = ActionResult(text: "Почта подключена: непрочитанных \(count).", isError: false)
+            return true
+        } catch MailError.loginRejected {
+            result = ActionResult(
+                text: "Почта не приняла логин или пароль. Проверьте раскладку и Caps Lock: несколько неверных паролей подряд — и домен заблокирует учётку.",
+                isError: true
+            )
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+        return false
+    }
+
+    func disconnectMail() {
+        guard !isBusy else { return }
+        do {
+            if let settings = currentMailSettings() {
+                try KeychainTokenStore.mailPasswords.delete(account: mailPasswordAccount(settings))
+                try? KeychainTokenStore.mailPasswords.delete(account: legacyMailPasswordAccount(settings))
+            }
+            try removeMailSettings(paths: paths)
+            Task { await mail.requestRefresh() }
+            reloadSettings()
+            result = ActionResult(text: "Почта отключена, пароль удалён из связки ключей.", isError: false)
+        } catch {
+            result = ActionResult(text: "Не получилось отключить почту: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func openMailInBrowser() {
+        guard let server = currentMailSettings()?.serverUrl ?? profile.mail.serverUrl else { return }
+        NSWorkspace.shared.open(server.appendingPathComponent("owa/"))
+    }
+
+    // MARK: - Профиль компании
+
+    /** Читает и проверяет файл; сохранится он только после подтверждения — confirmProfileImport. */
+    func chooseProfile(_ file: URL) {
+        do {
+            pendingProfile = try parseCompanyProfile(readProfileFile(file))
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    func confirmProfileImport() {
+        guard let profile = pendingProfile else { return }
+        pendingProfile = nil
+        do {
+            try saveCompanyProfile(profile, paths: paths)
+            reloadSettings()
+            refreshNow()
+            log("Профиль компании импортирован: \(profile.name ?? "без названия")")
+            result = ActionResult(text: "Профиль «\(profile.name ?? "компании")» подключён. Уже подключённые доска и почта не изменились.", isError: false)
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    /** Профиль для коллег: адреса и домен из ваших настроек — без логина, доски и секретов. */
+    func exportProfile(to file: URL) {
+        let exported = profileFromSettings(board: boardSettings, mail: currentMailSettings(), base: profile)
+        do {
+            try encodeCompanyProfile(exported).write(to: file, options: .atomic)
+            result = ActionResult(text: "Профиль сохранён: \(file.lastPathComponent). Логина и секретов в нём нет.", isError: false)
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    func resetProfile() {
+        do {
+            try removeCompanyProfile(paths: paths)
+            reloadSettings()
+            result = ActionResult(text: "Профиль компании убран — настройки по умолчанию.", isError: false)
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - Claude Code
+
+    var isClaudeInstalled: Bool { FileManager.default.fileExists(atPath: paths.claudeFiles.claudeDirectory.path) }
+
+    /** Хуки и statusLine в ~/.claude/settings.json — с бэкапом; свой statusLine человека остаётся, если не просят заменить. */
+    func connectClaude(replaceStatusLine: Bool) {
+        do {
+            var keptForeign = false
+            let backup = try updateClaudeSettings(at: paths.claudeSettingsFile) { settings in
+                let change = installingClaudeIntegration(into: settings, binary: paths.installedBinary, replaceStatusLine: replaceStatusLine)
+                keptForeign = change.keptForeignStatusLine
+                return change.settings
+            }
+            reloadSettings()
+            let note = keptForeign ? " Ваш statusLine оставлен — без него на карточке не будет лимитов и контекста." : ""
+            result = ActionResult(text: "Claude Code подключён." + note + (backup.map { " Бэкап: \($0.lastPathComponent)" } ?? ""), isError: false)
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    func disconnectClaude() {
+        do {
+            try updateClaudeSettings(at: paths.claudeSettingsFile) { removingClaudeIntegration(from: $0, binary: paths.installedBinary) }
+            reloadSettings()
+            result = ActionResult(text: "Хуки Claude Code убраны.", isError: false)
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - Прочее
+
+    var logFile: URL { paths.logFile }
+
+    func openLog() {
+        NSWorkspace.shared.open(paths.logFile)
+    }
+
+    /** Удаляет всё (агент, настройки, секреты, хуки, приложение) и выходит. */
+    func uninstall() {
+        do {
+            try Lifecycle.uninstall(paths: paths)
+            log("Удалён из окна")
+            exit(0)
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    func quit() {
+        log("Выключен из меню")
+        // Код 0: launchd перезапускает только упавший процесс
+        exit(0)
+    }
+
+    private func currentMailSettings() -> MailSettings? {
+        (try? loadMailSettings(paths: paths)) ?? nil
+    }
+
+    private func claudeSettings() -> [String: Any]? {
+        (try? Data(contentsOf: paths.claudeSettingsFile)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+    }
+}

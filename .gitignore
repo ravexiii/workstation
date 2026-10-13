@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+Package.resolved
+dist/
+.DS_Store
+
+# Слова, которых не должно быть в репозитории (их проверяет NoCompanyLiteralsTests) — только локально
+.company-denylist
