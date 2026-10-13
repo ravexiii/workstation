@@ -8,8 +8,8 @@ private let expandedShadowRadius: CGFloat = 14
 private let contentFadeIn = Animation.easeOut(duration: 0.2).delay(0.12)
 
 /**
- * Остров: чёрная форма у верхнего края, маскот и — в тонком виде — счётчики, в раскрытом — сводка. Маскот один
- * на все режимы: при раскрытии он переезжает и растёт, а не появляется заново.
+ * Остров: чёрная форма у верхнего края, в тонком виде — счётчики, в раскрытом — сводка или оповещение. Под ним
+ * висит кошечка — посередине экрана, лапками на нижнем крае; при раскрытии она съезжает вниз вместе с краем.
  */
 struct IslandView: View {
     @ObservedObject var state: IslandState
@@ -21,22 +21,32 @@ struct IslandView: View {
         ZStack(alignment: .topLeading) {
             IslandShape(
                 bottomRadius: layout.bottomRadius,
-                earRadius: state.mode == .expanded ? expandedEarRadius : compactEarRadius
+                earRadius: state.mode == .expanded || state.mode == .alert ? expandedEarRadius : compactEarRadius
             )
             .fill(Color.black)
-            .shadow(color: .black.opacity(state.mode == .expanded ? 0.35 : 0), radius: expandedShadowRadius, y: 4)
+            .shadow(color: .black.opacity(state.mode == .expanded || state.mode == .alert ? 0.35 : 0), radius: expandedShadowRadius, y: 4)
             content(layout)
-            MascotView(mascot: state.mascot, idleColor: model.theme.dark.primary)
-                .frame(width: layout.mascotSide * mascotCanvasScale, height: layout.mascotSide * mascotCanvasScale)
-                .position(layout.mascotCenter)
+            MascotView(mascot: state.mascot)
+                .frame(width: catViewWidth * layout.mascotScale, height: catViewHeight * layout.mascotScale)
+                .position(catPosition(layout))
+                // Щелчки по кошечке уходят окну под ней: остров — только чёрная форма
+                .allowsHitTesting(false)
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
         .contentShape(Rectangle())
-        .onTapGesture { actions.expand() }
+        .onTapGesture { actions.tap() }
         .opacity(layout.isVisible ? 1 : 0)
         .offset(x: layout.offsetX)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
+    }
+
+    /** Середина холста кошечки так, чтобы её лапки (catAnchorUnit) были на mascotAnchor. */
+    private func catPosition(_ layout: IslandLayout) -> CGPoint {
+        CGPoint(
+            x: layout.mascotAnchor.x + (catViewMinX + catViewWidth / 2 - catAnchorUnit.x) * layout.mascotScale,
+            y: layout.mascotAnchor.y + (catViewMinY + catViewHeight / 2 - catAnchorUnit.y) * layout.mascotScale
+        )
     }
 
     @ViewBuilder private func content(_ layout: IslandLayout) -> some View {
@@ -48,6 +58,13 @@ struct IslandView: View {
                 .frame(width: layout.accessoryFrame.width, height: layout.accessoryFrame.height)
                 .offset(x: layout.accessoryFrame.minX, y: layout.accessoryFrame.minY)
                 .transition(.opacity.animation(contentFadeIn))
+        case .alert:
+            if let alert = state.alert {
+                IslandAlertCard(alert: alert, model: model)
+                    .frame(width: layout.accessoryFrame.width, height: layout.accessoryFrame.height)
+                    .offset(x: layout.accessoryFrame.minX, y: layout.accessoryFrame.minY)
+                    .transition(.opacity.animation(contentFadeIn))
+            }
         case .expanded:
             IslandSummary(model: model, actions: actions)
                 .frame(width: layout.accessoryFrame.width, height: layout.accessoryFrame.height)

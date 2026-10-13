@@ -6,6 +6,8 @@ import WorkStationKit
 final class IslandState: ObservableObject {
     @Published var geometry: IslandGeometry
     @Published var mode = IslandMode.hidden
+    /** Оповещение, раскрывшее остров; есть только в режиме alert. */
+    @Published var alert: IslandAlert?
     @Published var mood = MascotMood.idle
     /** Когда началось нынешнее настроение — от этого считаются прыжки и подскоки. */
     @Published var moodStartedAt: TimeInterval = 0

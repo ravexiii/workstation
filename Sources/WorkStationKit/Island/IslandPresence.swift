@@ -4,8 +4,7 @@ import Foundation
 private let hoverOpenDelay: TimeInterval = 0.25
 // Курсор соскользнул с края на миг — остров ещё открыт
 private let leaveGrace: TimeInterval = 0.5
-// Раскрытый остров — плавно; маскоту в тонком острове хватает 30 кадров; иначе — только заметить курсор и моргнуть
-private let expandedPollInterval: TimeInterval = 1.0 / 60
+// Рядом с островом или пока он раскрыт — часто, чтобы наведение ощущалось сразу; иначе — только заметить курсор
 private let activePollInterval: TimeInterval = 1.0 / 30
 private let restingPollInterval: TimeInterval = 1.0 / 6
 // Остров спрятан, потому что за Mac никого: хватит раз в секунду заметить, что человек вернулся
@@ -18,64 +17,104 @@ public struct IslandInput: Equatable, Sendable {
     public let isUserAway: Bool
     public let isPointerInside: Bool
     public let now: TimeInterval
+    /** Свежие оповещения от самого срочного — из freshIslandAlerts. */
+    public let alerts: [IslandAlert]
 
-    public init(isEnabled: Bool, isUserAway: Bool, isPointerInside: Bool, now: TimeInterval) {
+    public init(isEnabled: Bool, isUserAway: Bool, isPointerInside: Bool, now: TimeInterval, alerts: [IslandAlert] = []) {
         self.isEnabled = isEnabled
         self.isUserAway = isUserAway
         self.isPointerInside = isPointerInside
         self.now = now
+        self.alerts = alerts
     }
 }
 
 /**
  * Режим острова: выключен или никого нет — невидим; иначе тонкий у выреза; наведение (с задержкой) или щелчок
- * раскрывают его, а когда курсор ушёл — сворачивается.
+ * раскрывают его, а когда курсор ушёл — сворачивается. Оповещение раскрывает его само, но не перебивает открытую
+ * сводку — и считается увиденным; закрытое щелчком не всплывает снова, пока оно свежее. Пока за Mac никого,
+ * раскрывается только запрос разрешения.
  */
 public struct IslandPresence: Equatable, Sendable {
     public let mode: IslandMode
+    /** Оповещение на экране — только в режиме alert. */
+    public let alert: IslandAlert?
+    /** Закрытые щелчком и увиденные в сводке — пока они свежие; устаревшие забываются сами. */
+    private let seen: Set<IslandAlert>
     private let hoverSince: TimeInterval?
     private let leftAt: TimeInterval?
 
-    public static let hidden = IslandPresence(mode: .hidden, hoverSince: nil, leftAt: nil)
+    public static let hidden = IslandPresence(mode: .hidden, alert: nil, seen: [], hoverSince: nil, leftAt: nil)
 
-    private init(mode: IslandMode, hoverSince: TimeInterval?, leftAt: TimeInterval?) {
+    private init(mode: IslandMode, alert: IslandAlert?, seen: Set<IslandAlert>, hoverSince: TimeInterval?, leftAt: TimeInterval?) {
         self.mode = mode
+        self.alert = alert
+        self.seen = seen
         self.hoverSince = hoverSince
         self.leftAt = leftAt
     }
 
     public func next(_ input: IslandInput) -> IslandPresence {
-        guard input.isEnabled, !input.isUserAway else { return .hidden }
+        let fresh = Set(input.alerts)
+        // Открытая сводка уже показывает то же самое — после неё оповещение не всплывает
+        let seen = mode == .expanded ? fresh : self.seen.intersection(fresh)
+        let state = IslandPresence(mode: mode, alert: nil, seen: seen, hoverSince: hoverSince, leftAt: leftAt)
+        guard input.isEnabled else { return state.moving(to: .hidden) }
+        let alert = input.alerts.first { !seen.contains($0) }
+        guard !input.isUserAway || alert?.kind == .permission else { return state.moving(to: .hidden) }
+        if let alert, mode != .expanded {
+            return IslandPresence(mode: .alert, alert: alert, seen: seen, hoverSince: nil, leftAt: nil)
+        }
+        return state.following(input)
+    }
+
+    /** Наведение и уход курсора, когда оповещений нет. */
+    private func following(_ input: IslandInput) -> IslandPresence {
         switch mode {
         case .hidden:
-            return IslandPresence(mode: .compact, hoverSince: nil, leftAt: nil)
+            return moving(to: .compact)
+        case .alert:
+            // Оповещение кончилось: курсор на острове — пусть остаётся сводка, иначе сворачиваемся
+            return moving(to: input.isPointerInside ? .expanded : .compact)
         case .compact:
-            guard input.isPointerInside else { return IslandPresence(mode: .compact, hoverSince: nil, leftAt: nil) }
+            guard input.isPointerInside else { return moving(to: .compact) }
             let since = hoverSince ?? input.now
             let isOpening = input.now - since >= hoverOpenDelay
-            return IslandPresence(mode: isOpening ? .expanded : .compact, hoverSince: isOpening ? nil : since, leftAt: nil)
+            return isOpening ? moving(to: .expanded) : moving(to: .compact, hoverSince: since)
         case .expanded:
-            guard !input.isPointerInside else { return IslandPresence(mode: .expanded, hoverSince: nil, leftAt: nil) }
+            guard !input.isPointerInside else { return moving(to: .expanded) }
             let left = leftAt ?? input.now
-            let isFolding = input.now - left >= leaveGrace
-            return IslandPresence(mode: isFolding ? .compact : .expanded, hoverSince: nil, leftAt: isFolding ? nil : left)
+            return input.now - left >= leaveGrace ? moving(to: .compact) : moving(to: .expanded, leftAt: left)
         }
     }
 
     /** Щелчок по тонкому острову раскрывает его сразу. */
     public func expandedByClick() -> IslandPresence {
-        mode == .compact ? IslandPresence(mode: .expanded, hoverSince: nil, leftAt: nil) : self
+        mode == .compact ? moving(to: .expanded) : self
+    }
+
+    /** Щелчок по оповещению: остров сворачивается, и это оповещение больше не всплывёт. */
+    public func dismissingAlert() -> IslandPresence {
+        guard mode == .alert, let alert else { return self }
+        return IslandPresence(mode: .compact, alert: nil, seen: seen.union([alert]), hoverSince: nil, leftAt: nil)
+    }
+
+    /** Экран заблокирован или уснул: остров прячется, но помнит, что вы уже закрыли. */
+    public func hiding() -> IslandPresence {
+        moving(to: .hidden)
+    }
+
+    private func moving(to mode: IslandMode, hoverSince: TimeInterval? = nil, leftAt: TimeInterval? = nil) -> IslandPresence {
+        IslandPresence(mode: mode, alert: nil, seen: seen, hoverSince: hoverSince, leftAt: leftAt)
     }
 }
 
 /**
- * Как часто опрашивать курсор и считать кадры маскота: часто — только когда что-то происходит рядом или маскот
- * двигается; замерший маскот вдали от курсора почти ничего не стоит.
+ * Как часто опрашивать курсор и считать кадры кошечки: часто — только когда курсор рядом или кошечка двигается
+ * ([mascotFrameInterval]; nil — стоит); замершая кошечка вдали от курсора почти ничего не стоит.
  */
-public func islandPollInterval(mode: IslandMode, isPointerNear: Bool, isMascotMoving: Bool) -> TimeInterval {
-    switch mode {
-    case .hidden: return hiddenPollInterval
-    case .expanded: return expandedPollInterval
-    case .compact: return isPointerNear || isMascotMoving ? activePollInterval : restingPollInterval
-    }
+public func islandPollInterval(mode: IslandMode, isPointerNear: Bool, mascotFrameInterval: TimeInterval?) -> TimeInterval {
+    guard mode != .hidden else { return hiddenPollInterval }
+    let base = mode == .expanded || isPointerNear ? activePollInterval : restingPollInterval
+    return min(base, mascotFrameInterval ?? base)
 }

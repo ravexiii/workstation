@@ -38,4 +38,21 @@ final class IslandSettingsTests: XCTestCase {
         try Data(#"{"isEnabled": false, "display": "projector"}"#.utf8).write(to: paths.islandSettingsFile)
         XCTAssertEqual(loadIslandSettings(paths: paths), IslandSettings(isEnabled: false, display: .notch))
     }
+
+    func testOpensForEveryAlertByDefaultAndRemembersChoice() throws {
+        XCTAssertEqual(IslandSettings.standard.alerts, Set(IslandAlertKind.allCases))
+
+        let quiet = IslandSettings.standard.with(alert: .newMail, isOn: false)
+        try saveIslandSettings(quiet, paths: paths)
+
+        XCTAssertEqual(loadIslandSettings(paths: paths).alerts, [.permission, .finished])
+        XCTAssertEqual(quiet.with(alert: .newMail, isOn: true), .standard)
+    }
+
+    func testUnknownAlertKindsInFileAreIgnored() throws {
+        try ensurePrivateDirectory(paths.supportDirectory)
+        try Data(#"{"alerts": ["finished", "fireworks"]}"#.utf8).write(to: paths.islandSettingsFile)
+
+        XCTAssertEqual(loadIslandSettings(paths: paths).alerts, [.finished])
+    }
 }

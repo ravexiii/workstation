@@ -145,7 +145,27 @@ private struct IslandSettingsCard: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 520)
                 .disabled(!model.islandSettings.isEnabled)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Раскрываться самому, когда").font(M3Font.bodyMedium)
+                    ForEach(IslandAlertKind.allCases, id: \.self) { kind in
+                        Toggle(alertTitle(kind), isOn: Binding(
+                            get: { model.islandSettings.alerts.contains(kind) },
+                            set: { model.saveIsland(model.islandSettings.with(alert: kind, isOn: $0)) }
+                        ))
+                        .toggleStyle(.checkbox)
+                        .font(M3Font.bodyMedium)
+                    }
+                }
+                .disabled(!model.islandSettings.isEnabled)
             }
+        }
+    }
+
+    private func alertTitle(_ kind: IslandAlertKind) -> String {
+        switch kind {
+        case .permission: return "Claude ждёт разрешения"
+        case .finished: return "Claude закончил"
+        case .newMail: return "пришло письмо"
         }
     }
 

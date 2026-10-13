@@ -5,9 +5,13 @@ import WorkStationKit
 
 // Демо листает настроения раз в столько секунд
 private let demoStepInterval: TimeInterval = 4
-private let snapshotSize = NSSize(width: 520, height: 240)
+private let demoReportDelay: TimeInterval = 0.6
+private let snapshotSize = NSSize(width: 520, height: 300)
 // Взгляд на снимках: чуть вправо и вниз — видно и поворот, и глаза
 private let snapshotLook = CGPoint(x: 0.5, y: -0.3)
+private let catSheetScale: CGFloat = 8
+// Момент для снимка: прыжок со штрихами, кивок, подскок от письма
+private let snapshotElapsed: [MascotMood: TimeInterval] = [.attention: 0.1, .tired: 2.0, .newMail: 0.15]
 private let wallpaper = Color(red: 0.36, green: 0.42, blue: 0.52)
 
 /**
@@ -38,8 +42,11 @@ enum DebugIsland {
                 MainActor.assumeIsolated {
                     step += 1
                     let scene = demoScenes[step % demoScenes.count]
-                    print("Остров: \(scene.title), режим \(island.mode)")
                     scene.apply(model)
+                    // Режим — когда остров успел отозваться на сцену
+                    DispatchQueue.main.asyncAfter(deadline: .now() + demoReportDelay) {
+                        print("Остров: \(scene.title) → \(island.mode)")
+                    }
                 }
             }
             RunLoop.main.add(timer, forMode: .common)
@@ -63,16 +70,35 @@ enum DebugIsland {
                 let state = IslandState(geometry: geometry)
                 state.mode = mode
                 state.mood = mood
-                state.mascot.show(stillFrame(mood: mood, isExpanded: mode == .expanded))
+                state.mascot.show(stillFrame(mood: mood))
                 let png = try snapshot(IslandView(state: state, model: model, actions: noActions))
                 try png.write(to: directory.appendingPathComponent("\(mood)-\(name).png"))
+            }
+            // Крупно, как в макете, — сверять рисунок
+            let cat = MascotModel()
+            cat.show(stillFrame(mood: mood))
+            let big = try snapshot(MascotView(mascot: cat).frame(width: catViewWidth * catSheetScale, height: catViewHeight * catSheetScale))
+            try big.write(to: directory.appendingPathComponent("cat-\(mood).png"))
+        }
+        model.show(claude: claudeSample(.attention, fiveHour: 42))
+        model.show(newMail: NewMail(sender: "Иванов Пётр", subject: "Отчёт за квартал", receivedAt: Date(), preview: nil))
+        let alerts: [(IslandAlertKind, MascotMood)] = [(.permission, .attention), (.finished, .finished), (.newMail, .newMail)]
+        for (kind, mood) in alerts {
+            for (name, geometry) in [("notch", notched), ("bar", external)] {
+                let state = IslandState(geometry: geometry)
+                state.mode = .alert
+                state.alert = IslandAlert(kind: kind, startedAt: 0)
+                state.mood = mood
+                state.mascot.show(stillFrame(mood: mood))
+                let png = try snapshot(IslandView(state: state, model: model, actions: noActions))
+                try png.write(to: directory.appendingPathComponent("alert-\(kind)-\(name).png"))
             }
         }
         print("Готово: \(directory.path)")
     }
 
     @MainActor
-    private static func snapshot(_ view: IslandView) throws -> Data {
+    private static func snapshot(_ view: some View) throws -> Data {
         let hosting = NSHostingView(rootView: ZStack(alignment: .top) {
             wallpaper
             view
@@ -100,23 +126,12 @@ enum DebugIsland {
         return model
     }
 
-    /** Неподвижный кадр для снимка: взгляд snapshotLook, тело в середине прыжка, если оно прыгает. */
-    private static func stillFrame(mood: MascotMood, isExpanded: Bool) -> MascotFrame {
-        let motion = isMoodMoving(mood, elapsed: 0.2) ? moodMotion(mood, elapsed: 0.2, time: 0.3) : .still
-        return MascotFrame(
-            yaw: Double(snapshotLook.x) * 0.62,
-            pitch: Double(snapshotLook.y) * 0.5,
-            eyeOpenness: 1,
-            isPetted: false,
-            mood: mood,
-            lift: motion.lift,
-            scaleX: motion.scaleX,
-            scaleY: motion.scaleY,
-            time: isExpanded ? 0.3 : 0
-        )
+    /** Неподвижный кадр для снимка: взгляд snapshotLook, у подвижных состояний — самый выразительный момент. */
+    private static func stillFrame(mood: MascotMood) -> CatFrame {
+        catFrame(CatInput(mood: mood, elapsed: snapshotElapsed[mood] ?? 1, time: 1.2, look: snapshotLook, eyeOpenness: 1, isReduceMotion: false))
     }
 
-    private static let noActions = IslandActions(expand: {}, openClaude: {}, openMail: {}, openBoard: {})
+    private static let noActions = IslandActions(tap: {}, openClaude: {}, openMail: {}, openBoard: {})
 }
 
 /** Шаг демо: что поменять в модели, чтобы маскот сменил настроение. */

@@ -49,11 +49,21 @@ final class IslandGeometryTests: XCTestCase {
         // Слева от выреза — меню приложения: остров начинается ровно у левого края выреза
         XCTAssertEqual(frame.minX, 864 - 185 / 2)
         XCTAssertGreaterThan(frame.maxX, 864 + 185 / 2)
-        // Под камерой ничего не рисуем: маскот и счётчики — правее выреза
-        XCTAssertGreaterThan(layout.mascotCenter.x - layout.mascotSide * 0.4, 185)
-        XCTAssertGreaterThanOrEqual(layout.accessoryFrame.minX, layout.mascotCenter.x + layout.mascotSide * 0.4)
+        // Под камерой ничего не рисуем: счётчики — правее выреза
+        XCTAssertGreaterThanOrEqual(layout.accessoryFrame.minX, 185)
         XCTAssertLessThanOrEqual(layout.accessoryFrame.maxX, layout.size.width)
-        XCTAssertLessThanOrEqual(layout.mascotSide, 38)
+    }
+
+    func testCatHangsUnderNotchInScreenCenter() {
+        let layout = IslandLayout(geometry: notched, mode: .compact)
+        let frame = layout.frame(centerX: 864, top: 1117)
+        let eyes = layout.mascotScreenCenter(centerX: 864, top: 1117)
+
+        XCTAssertEqual(frame.minX + layout.mascotAnchor.x, 864)
+        XCTAssertEqual(layout.mascotAnchor.y, layout.size.height)
+        XCTAssertEqual(eyes.x, 864)
+        XCTAssertLessThan(eyes.y, frame.minY)
+        XCTAssertGreaterThan(layout.mascotScale, 1)
     }
 
     func testExpandedIslandShowsSummaryBelowTheNotch() {
@@ -63,16 +73,20 @@ final class IslandGeometryTests: XCTestCase {
         XCTAssertEqual(layout.contentTop, 38)
         XCTAssertGreaterThan(layout.size.width, compact.size.width)
         XCTAssertGreaterThan(layout.size.height, 38 + 100)
-        XCTAssertGreaterThan(layout.mascotSide, compact.mascotSide * 2)
-        XCTAssertGreaterThan(layout.mascotCenter.y - layout.mascotSide / 2, layout.contentTop - 1)
+        XCTAssertGreaterThanOrEqual(layout.accessoryFrame.minY, layout.contentTop)
+        XCTAssertGreaterThan(layout.accessoryFrame.width, 300)
+        // Кошечка висит под раскрытым островом и чуть крупнее
+        XCTAssertEqual(layout.mascotAnchor.y, layout.size.height)
+        XCTAssertGreaterThanOrEqual(layout.mascotScale, compact.mascotScale)
     }
 
-    func testBarWithoutNotchKeepsMascotAndCountersSideBySide() {
+    func testBarWithoutNotchHangsCatBelowCounters() {
         let layout = IslandLayout(geometry: external, mode: .compact)
 
         XCTAssertEqual(layout.size.height, 24)
-        XCTAssertLessThanOrEqual(layout.mascotSide, 24)
-        XCTAssertGreaterThanOrEqual(layout.accessoryFrame.minX, layout.mascotCenter.x + layout.mascotSide / 2)
+        XCTAssertEqual(layout.mascotAnchor, CGPoint(x: layout.size.width / 2, y: 24))
+        XCTAssertGreaterThanOrEqual(layout.accessoryFrame.minX, 0)
+        XCTAssertLessThanOrEqual(layout.accessoryFrame.maxX, layout.size.width)
         // Без выреза полоса не должна перехватывать щелчки по окну прямо под строкой меню
         XCTAssertEqual(layout.hoverMargin, 0)
     }
@@ -85,8 +99,8 @@ final class IslandGeometryTests: XCTestCase {
 
         XCTAssertEqual(frame.midX, 864)
         XCTAssertEqual(frame.maxY, 1117)
-        XCTAssertEqual(mascot.x, frame.minX + layout.mascotCenter.x)
-        XCTAssertEqual(mascot.y, 1117 - layout.mascotCenter.y)
+        XCTAssertEqual(mascot.x, 864)
+        XCTAssertLessThan(mascot.y, frame.minY)
         XCTAssertTrue(layout.hoverFrame(centerX: 864, top: 1117).contains(frame))
         XCTAssertEqual(IslandLayout(geometry: notched, mode: .hidden).frame(centerX: 864, top: 1117).midX, 864)
         XCTAssertEqual(IslandLayout(geometry: external, mode: .compact).frame(centerX: 960, top: 1080).midX, 960)
@@ -147,11 +161,12 @@ final class IslandGeometryTests: XCTestCase {
     }
 
     func testPollsOftenOnlyWhenSomethingHappens() {
-        XCTAssertEqual(islandPollInterval(mode: .expanded, isPointerNear: false, isMascotMoving: false), 1.0 / 60)
-        XCTAssertEqual(islandPollInterval(mode: .compact, isPointerNear: true, isMascotMoving: false), 1.0 / 30)
-        XCTAssertEqual(islandPollInterval(mode: .compact, isPointerNear: false, isMascotMoving: true), 1.0 / 30)
-        XCTAssertEqual(islandPollInterval(mode: .compact, isPointerNear: false, isMascotMoving: false), 1.0 / 6)
+        XCTAssertEqual(islandPollInterval(mode: .expanded, isPointerNear: false, mascotFrameInterval: nil), 1.0 / 30)
+        XCTAssertEqual(islandPollInterval(mode: .compact, isPointerNear: true, mascotFrameInterval: nil), 1.0 / 30)
+        XCTAssertEqual(islandPollInterval(mode: .compact, isPointerNear: false, mascotFrameInterval: 1.0 / 12), 1.0 / 12)
+        XCTAssertEqual(islandPollInterval(mode: .compact, isPointerNear: true, mascotFrameInterval: 1.0 / 12), 1.0 / 30)
+        XCTAssertEqual(islandPollInterval(mode: .compact, isPointerNear: false, mascotFrameInterval: nil), 1.0 / 6)
         // Никого за Mac — только заметить, что человек вернулся
-        XCTAssertEqual(islandPollInterval(mode: .hidden, isPointerNear: true, isMascotMoving: true), 1)
+        XCTAssertEqual(islandPollInterval(mode: .hidden, isPointerNear: true, mascotFrameInterval: 1.0 / 30), 1)
     }
 }

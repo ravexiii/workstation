@@ -3,8 +3,8 @@ import Combine
 import SwiftUI
 import WorkStationKit
 
-// Панель с запасом под раскрытый остров и его тень; всё прозрачное пропускает щелчки
-private let panelSize = NSSize(width: 520, height: 240)
+// Панель с запасом под раскрытый остров, его тень и кошечку под ним; всё прозрачное пропускает щелчки
+private let panelSize = NSSize(width: 520, height: 300)
 // Курсор ближе этого к острову — опрос частый, чтобы наведение ощущалось сразу (сама частота — islandPollInterval)
 private let nearZone: CGFloat = 120
 // Ни мыши, ни клавиатуры столько времени — за Mac никого, остров прячется
@@ -19,9 +19,10 @@ private enum PauseReason {
     case asleep
 }
 
-/** Куда ведут строки раскрытого острова. */
+/** Что делают щелчки по острову и строкам сводки. */
 struct IslandActions {
-    let expand: () -> Void
+    /** Щелчок по самому острову: тонкий — раскрыть, оповещение — выполнить и скрыть. */
+    let tap: () -> Void
     let openClaude: () -> Void
     let openMail: () -> Void
     let openBoard: () -> Void
@@ -73,12 +74,12 @@ final class IslandController {
         if isDisplayChanged { relocate() }
         guard settings.isEnabled else {
             stopPolling()
-            apply(.hidden)
+            apply(presence.hiding())
             panel.orderOut(nil)
             return
         }
         panel.orderFrontRegardless()
-        startPolling(interval: islandPollInterval(mode: state.mode, isPointerNear: true, isMascotMoving: false))
+        startPolling(interval: islandPollInterval(mode: state.mode, isPointerNear: true, mascotFrameInterval: nil))
         // Первый шаг — сразу: остров не должен ждать тика, чтобы появиться
         tick()
     }
@@ -142,41 +143,43 @@ final class IslandController {
             isEnabled: settings.isEnabled,
             isUserAway: secondsSinceLastInput() > awayAfter,
             isPointerInside: hover.contains(pointer),
-            now: now
+            now: now,
+            alerts: freshIslandAlerts(events: events, kinds: settings.alerts, now: now)
         )))
         updateMood(now: now)
-        let isMascotMoving = stepMascot(now: now, pointer: pointer)
+        let mascotFrameInterval = stepMascot(now: now, pointer: pointer)
         let active = state.layout.hoverFrame(centerX: frame.midX, top: frame.maxY)
         let isOverIsland = state.mode != .hidden && active.contains(pointer)
         if panel.ignoresMouseEvents == isOverIsland { panel.ignoresMouseEvents = !isOverIsland }
         let isNear = active.insetBy(dx: -nearZone, dy: -nearZone).contains(pointer)
-        startPolling(interval: islandPollInterval(mode: state.mode, isPointerNear: isNear, isMascotMoving: isMascotMoving))
+        startPolling(interval: islandPollInterval(mode: state.mode, isPointerNear: isNear, mascotFrameInterval: mascotFrameInterval))
     }
 
-    /** Новый кадр маскота — если он изменился. @return нужны ли кадры часто */
-    private func stepMascot(now: TimeInterval, pointer: CGPoint) -> Bool {
-        guard state.mode != .hidden else { return false }
-        let (frame, isMoving) = engine.step(MascotInput(
+    /** Новый кадр кошечки — если он изменился. @return через сколько нужен следующий; nil — замерла */
+    private func stepMascot(now: TimeInterval, pointer: CGPoint) -> TimeInterval? {
+        guard state.mode != .hidden else { return nil }
+        let (frame, frameInterval) = engine.step(MascotInput(
             now: now,
             pointer: pointer,
             mascotCenter: state.mascotScreenCenter,
-            side: state.layout.mascotSide,
             mood: state.mood,
             moodStartedAt: state.moodStartedAt,
-            isExpanded: state.mode == .expanded,
             isReduceMotion: state.isReduceMotion
         ))
         state.mascot.show(frame)
-        return isMoving
+        return frameInterval
     }
 
     private func apply(_ next: IslandPresence) {
-        let previous = presence.mode
+        let previous = presence
         presence = next
-        guard next.mode != previous else { return }
-        let isGrowing = rank(next.mode) > rank(previous)
+        guard next.mode != previous.mode || next.alert != previous.alert else { return }
+        let isGrowing = rank(next.mode) >= rank(previous.mode)
         let animation = state.isReduceMotion ? reducedAnimation : (isGrowing ? growAnimation : shrinkAnimation)
-        withAnimation(animation) { state.mode = next.mode }
+        withAnimation(animation) {
+            state.mode = next.mode
+            state.alert = next.alert
+        }
         updateMascotCenter()
     }
 
@@ -184,7 +187,8 @@ final class IslandController {
         switch mode {
         case .hidden: return 0
         case .compact: return 1
-        case .expanded: return 2
+        case .alert: return 2
+        case .expanded: return 3
         }
     }
 
@@ -254,7 +258,7 @@ final class IslandController {
     private func pause(_ reason: PauseReason) {
         pauseReasons.insert(reason)
         stopPolling()
-        apply(.hidden)
+        apply(presence.hiding())
         // Таймер стоит — некому вернуть щелчки окнам под островом, поэтому сразу
         panel.ignoresMouseEvents = true
     }
@@ -263,7 +267,7 @@ final class IslandController {
     private func resume(_ reason: PauseReason) {
         guard pauseReasons.remove(reason) != nil, pauseReasons.isEmpty else { return }
         relocate()
-        startPolling(interval: islandPollInterval(mode: state.mode, isPointerNear: true, isMascotMoving: false))
+        startPolling(interval: islandPollInterval(mode: state.mode, isPointerNear: true, mascotFrameInterval: nil))
         tick()
     }
 
@@ -271,10 +275,7 @@ final class IslandController {
 
     private func makeActions() -> IslandActions {
         IslandActions(
-            expand: { [weak self] in
-                guard let self else { return }
-                apply(presence.expandedByClick())
-            },
+            tap: { [weak self] in self?.handleTap() },
             openClaude: { [weak self] in self?.openWindow(at: .claude) },
             openMail: { [weak self] in
                 guard let self else { return }
@@ -285,6 +286,18 @@ final class IslandController {
                 if model.isBoardConfigured { model.openBoardInBrowser() } else { openWindow(at: .settings) }
             }
         )
+    }
+
+    private func handleTap() {
+        switch presence.mode {
+        case .compact:
+            apply(presence.expandedByClick())
+        case .alert:
+            if presence.alert?.kind == .newMail, model.isMailConnected { model.openMailInBrowser() }
+            apply(presence.dismissingAlert())
+        case .hidden, .expanded:
+            break
+        }
     }
 
     private func openWindow(at section: AppSection) {

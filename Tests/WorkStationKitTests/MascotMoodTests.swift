@@ -2,7 +2,6 @@ import XCTest
 @testable import WorkStationKit
 
 final class MascotMoodTests: XCTestCase {
-    private let accent = Rgb(hex: 0x9FC5FF)
 
     func testIdleWhenNothingHappens() {
         XCTAssertEqual(mood(claude: nil), .idle)
@@ -55,39 +54,48 @@ final class MascotMoodTests: XCTestCase {
         XCTAssertEqual(mood(claude: status(.waiting), events: events, now: 11), .finished)
     }
 
-    func testShowsProblemWhenLoginOrTokenIsNeeded() {
-        var agent = AgentStatus(board: .tokenRejected, mail: .notConnected)
-        XCTAssertEqual(mood(claude: status(.working, fiveHour: 95), agent: agent), .problem)
+    func testShowsProblemWhenLoginOrTokenIsNeededButWorkComesFirst() {
+        let rejected = AgentStatus(board: .tokenRejected, mail: .notConnected)
+        let loginNeeded = AgentStatus(board: .loading, mail: .status(.loginRequired))
 
-        agent = AgentStatus(board: .loading, mail: .status(.loginRequired))
-        XCTAssertEqual(mood(claude: nil, agent: agent), .problem)
+        XCTAssertEqual(mood(claude: status(.waiting), agent: rejected), .problem)
+        XCTAssertEqual(mood(claude: nil, agent: loginNeeded), .problem)
+        // Как в макете: «Работает» важнее остального, кроме уведомлений
+        XCTAssertEqual(mood(claude: status(.working), agent: rejected), .working)
     }
 
-    func testTiredWhenFiveHourLimitIsNearlyUsed() {
-        XCTAssertEqual(mood(claude: status(.working, fiveHour: 90)), .tired)
-        XCTAssertEqual(mood(claude: status(.working, fiveHour: 89)), .working)
+    func testTiredWhenContextOrLimitIsNearlyUsed() {
+        XCTAssertEqual(mood(claude: status(.waiting, context: 85)), .tired)
+        XCTAssertEqual(mood(claude: status(.waiting, fiveHour: 90)), .tired)
+        XCTAssertEqual(mood(claude: status(.waiting, context: 84, fiveHour: 89)), .idle)
+        XCTAssertEqual(mood(claude: status(.working, context: 95)), .working)
     }
 
-    func testStyleMatchesMood() {
-        let attention = MascotStyle(mood: .attention, idleColor: accent)
-        let finished = MascotStyle(mood: .finished, idleColor: accent)
-        let idle = MascotStyle(mood: .idle, idleColor: accent)
+    func testFallsAsleepAfterFiveQuietMinutesAndWakesUp() {
+        let quiet = MascotEvents.none.noting(claudeState: .waiting, now: 0)
+        let mail = quiet.notingNewMail(now: 500)
 
-        XCTAssertEqual(attention.eyes, .wide)
-        XCTAssertEqual(attention.badge, .exclamation)
-        XCTAssertEqual(finished.eyes, .happy)
-        XCTAssertEqual(idle.color, accent)
-        XCTAssertNil(idle.badge)
-        XCTAssertEqual(MascotStyle(mood: .working, idleColor: accent).badge, .dots)
-        XCTAssertEqual(MascotStyle(mood: .newMail, idleColor: accent).badge, .envelope)
-        XCTAssertEqual(MascotStyle(mood: .problem, idleColor: accent).eyes, .flat)
-        XCTAssertEqual(MascotStyle(mood: .tired, idleColor: accent).eyes, .tired)
+        XCTAssertEqual(mood(claude: status(.waiting), events: quiet, now: 299), .idle)
+        XCTAssertEqual(mood(claude: status(.waiting), events: quiet, now: 300), .sleeping)
+        XCTAssertEqual(mood(claude: status(.working), events: quiet.noting(claudeState: .working, now: 400), now: 400), .working)
+        XCTAssertEqual(mood(claude: status(.waiting), events: mail, now: 700), .idle)
+        XCTAssertEqual(mood(claude: status(.waiting), events: mail, now: 800), .sleeping)
     }
 
-    func testEveryMoodHasItsOwnLook() {
-        let styles = MascotMood.allCases.map { MascotStyle(mood: $0, idleColor: accent) }
+    func testFallsAsleepEvenWhenTiredOrWaitingForLoginButNotWhileWorking() {
+        let quiet = MascotEvents.none.noting(claudeState: .waiting, now: 0)
+        let rejected = AgentStatus(board: .tokenRejected, mail: .notConnected)
 
-        XCTAssertEqual(Set(styles.map(\.color)).count + 1, MascotMood.allCases.count, "у почты — цвет компании, как в покое")
+        // Сессия закончилась на 90% контекста — клевать носом часами незачем
+        XCTAssertEqual(mood(claude: status(.waiting, context: 90), events: quiet, now: 299), .tired)
+        XCTAssertEqual(mood(claude: status(.waiting, context: 90), events: quiet, now: 300), .sleeping)
+        XCTAssertEqual(mood(claude: status(.waiting), agent: rejected, events: quiet, now: 300), .sleeping)
+        XCTAssertEqual(mood(claude: status(.working, context: 90), events: quiet, now: 3000), .working)
+    }
+
+    func testSleepsWithoutClaudeSessionsTooButNotBeforeAnythingIsKnown() {
+        XCTAssertEqual(mood(claude: nil, events: MascotEvents.none.noting(claudeState: nil, now: 0), now: 301), .sleeping)
+        XCTAssertEqual(mood(claude: nil, events: .none, now: 10_000), .idle)
     }
 
     private func mood(
@@ -99,12 +107,12 @@ final class MascotMoodTests: XCTestCase {
         mascotMood(claude: claude, status: agent, events: events, now: now)
     }
 
-    private func status(_ state: SessionState, fiveHour: Int? = nil) -> ClaudeStatus {
+    private func status(_ state: SessionState, context: Int? = nil, fiveHour: Int? = nil) -> ClaudeStatus {
         ClaudeStatus(
             activity: ClaudeActivity(state: state, project: "app", otherSessions: 0),
             fiveHourLimit: fiveHour.map { UsageLimit(usedPercent: $0, resetsAt: Date()) },
             weeklyLimit: nil,
-            context: nil,
+            context: context.map { ContextUsage(usedPercent: $0, model: nil) },
             service: nil
         )
     }

@@ -39,8 +39,8 @@ final class MascotMotionTests: XCTestCase {
             pose = pose.advanced(to: Double(frame) / 60, look: CGPoint(x: 1, y: -1), random: { 0.5 })
         }
 
-        XCTAssertGreaterThan(pose.yaw, 0.5)
-        XCTAssertLessThan(pose.pitch, -0.4)
+        XCTAssertGreaterThan(pose.lookX, 0.95)
+        XCTAssertLessThan(pose.lookY, -0.95)
     }
 
     func testBlinksAndOpensEyesAgain() {
@@ -50,10 +50,11 @@ final class MascotMotionTests: XCTestCase {
         let blinking = pose.advanced(to: blinkAt + 0.01, look: .zero, random: { 0.9 })
 
         XCTAssertEqual(pose.eyeOpenness(at: blinkAt - 0.1), 1)
-        XCTAssertLessThan(blinking.eyeOpenness(at: blinkAt + 0.09), 0.2)
-        XCTAssertEqual(blinking.eyeOpenness(at: blinkAt + 0.3), 1)
-        XCTAssertGreaterThanOrEqual(blinking.nextBlinkAt, blinkAt + 2.2)
-        XCTAssertLessThanOrEqual(blinking.nextBlinkAt, blinkAt + 5.5)
+        // Как в макете: полуприкрыты — закрыты — полуприкрыты, около 0,3 с
+        XCTAssertLessThan(blinking.eyeOpenness(at: blinkAt + 0.15), 0.2)
+        XCTAssertEqual(blinking.eyeOpenness(at: blinkAt + 0.35), 1)
+        XCTAssertGreaterThanOrEqual(blinking.nextBlinkAt, blinkAt + 2.5)
+        XCTAssertLessThanOrEqual(blinking.nextBlinkAt, blinkAt + 6.1)
     }
 
     func testSometimesBlinksTwice() {
@@ -61,32 +62,9 @@ final class MascotMotionTests: XCTestCase {
         let blinkAt = pose.nextBlinkAt
 
         let first = pose.advanced(to: blinkAt + 0.01, look: .zero, random: { 0.1 })
-        let second = first.advanced(to: blinkAt + 0.25, look: .zero, random: { 0.9 })
+        let second = first.advanced(to: blinkAt + 0.4, look: .zero, random: { 0.9 })
 
-        XCTAssertLessThan(second.eyeOpenness(at: blinkAt + 0.33), 0.2)
-    }
-
-    func testIdleOnlyBreathes() {
-        for time in stride(from: 0.0, to: 4, by: 0.1) {
-            let motion = moodMotion(.idle, elapsed: time, time: time)
-            XCTAssertEqual(motion.lift, 0)
-            XCTAssertEqual(motion.scaleY, 1, accuracy: 0.03)
-        }
-    }
-
-    func testAttentionBouncesUpwardsThenRests() {
-        let lifts = stride(from: 0.0, to: 2, by: 0.05).map { moodMotion(.attention, elapsed: $0, time: $0).lift }
-        let resting = stride(from: 10.0, to: 20, by: 0.05).map { moodMotion(.attention, elapsed: $0, time: $0).lift }
-
-        XCTAssertTrue(lifts.allSatisfy { $0 >= 0 })
-        XCTAssertGreaterThan(lifts.max() ?? 0, 0.03)
-        XCTAssertEqual(resting.max(), 0)
-    }
-
-    func testFinishedJumpsAndNewMailHopsOnce() {
-        XCTAssertGreaterThan(moodMotion(.finished, elapsed: 0.25, time: 5).lift, 0.05)
-        XCTAssertGreaterThan(moodMotion(.newMail, elapsed: 0.15, time: 5).lift, 0.02)
-        XCTAssertEqual(moodMotion(.newMail, elapsed: 1, time: 5).lift, 0)
+        XCTAssertLessThan(second.eyeOpenness(at: blinkAt + 0.54), 0.2)
     }
 
     func testSettlesOnceTurnedAndEyesAreOpen() {
@@ -103,8 +81,8 @@ final class MascotMotionTests: XCTestCase {
         // Доведённая до цели поза дальше не меняется — новые кадры совпадают с прежним
         let snapped = pose.snapped(towards: look)
         let next = snapped.advanced(to: 1.1, look: look, random: { 0.5 })
-        XCTAssertEqual(next.yaw, snapped.yaw)
-        XCTAssertEqual(next.pitch, snapped.pitch)
+        XCTAssertEqual(next.lookX, snapped.lookX)
+        XCTAssertEqual(next.lookY, snapped.lookY)
     }
 
     func testBlinkingOrWaitingForSecondBlinkIsNotSettled() {
@@ -113,20 +91,12 @@ final class MascotMotionTests: XCTestCase {
         let blinking = pose.advanced(to: blinkAt, look: .zero, random: { 0.1 })
 
         XCTAssertTrue(pose.isSettled(towards: .zero, at: 0))
+        // В самый первый миг моргания глаза ещё открыты, но кадры уже нужны — иначе начало моргания пропадёт
+        let single = pose.advanced(to: blinkAt, look: .zero, random: { 0.9 })
+        XCTAssertFalse(single.isSettled(towards: .zero, at: blinkAt))
+        XCTAssertTrue(single.isSettled(towards: .zero, at: blinkAt + 0.3))
         XCTAssertFalse(blinking.isSettled(towards: .zero, at: blinkAt + 0.05))
         // Между двумя морганиями глаза открыты, но второе вот-вот — кадры ещё нужны
-        XCTAssertFalse(blinking.isSettled(towards: .zero, at: blinkAt + 0.2))
-    }
-
-    func testOnlyAlertsAndJumpsMoveByThemselves() {
-        XCTAssertTrue(isMoodMoving(.attention, elapsed: 1))
-        // Разрешения ждут часами — подпрыгивает время от времени, а не без остановки
-        XCTAssertFalse(isMoodMoving(.attention, elapsed: 10))
-        XCTAssertTrue(isMoodMoving(.attention, elapsed: 31))
-        XCTAssertTrue(isMoodMoving(.finished, elapsed: 1))
-        XCTAssertTrue(isMoodMoving(.newMail, elapsed: 0.1))
-        XCTAssertFalse(isMoodMoving(.newMail, elapsed: 1))
-        XCTAssertFalse(isMoodMoving(.idle, elapsed: 1))
-        XCTAssertFalse(isMoodMoving(.working, elapsed: 1))
+        XCTAssertFalse(blinking.isSettled(towards: .zero, at: blinkAt + 0.35))
     }
 }

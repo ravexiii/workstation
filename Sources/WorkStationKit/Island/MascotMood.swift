@@ -3,17 +3,26 @@ import Foundation
 // Радость «Claude закончил» и реакция на письмо — короткие: дальше маскот снова показывает, что идёт сейчас
 private let finishedDuration: TimeInterval = 4
 private let newMailDuration: TimeInterval = 4
-// Как на карточке Claude: с 90% лимита 5 часов пора притормозить
+// Как в макете: устала, когда контекст почти заполнен; и когда кончается лимит 5 часов
+private let tiredContextPercent = 85
 private let tiredLimitPercent = 90
+// Ни Claude, ни почта ничего не делали столько времени — кошечка засыпает
+private let sleepAfter: TimeInterval = 5 * 60
 
-/** Настроение маскота — по срочности для человека у экрана, от спокойного к срочному. */
+/**
+ * Настроение маскота, от наименее важного к самому срочному. Порядок — как в макете: уведомление › работает ›
+ * устала › следит › отдыхает; короткие реакции (письмо, «закончил») — поверх работы, проблемы со входом — под ней.
+ */
 public enum MascotMood: Int, CaseIterable, Comparable, Sendable {
+    /** Отдыхает: давно ничего не происходит. */
+    case sleeping
+    /** Следит за курсором. */
     case idle
-    case working
-    /** Лимит 5 часов почти кончился. */
+    /** Контекст или лимит 5 часов почти кончились. */
     case tired
     /** Нужен вход в почту или новый токен Jira. */
     case problem
+    case working
     case newMail
     /** Claude закончил и ждёт вас. */
     case finished
@@ -23,22 +32,35 @@ public enum MascotMood: Int, CaseIterable, Comparable, Sendable {
     public static func < (lhs: MascotMood, rhs: MascotMood) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
-/** Что недавно случилось — из этого получаются короткие реакции; время — монотонное, в секундах. */
+/** Что недавно случилось — из этого получаются короткие реакции и сон; время — монотонное, в секундах. */
 public struct MascotEvents: Equatable, Sendable {
     public let claudeState: SessionState?
     public let finishedAt: TimeInterval?
     public let newMailAt: TimeInterval?
+    /** Когда Claude начал ждать разрешения; nil — сейчас не ждёт. */
+    public let attentionAt: TimeInterval?
+    /** Последнее событие — смена состояния Claude или письмо; nil — пока ничего не знаем. */
+    public let lastActivityAt: TimeInterval?
 
-    public static let none = MascotEvents(claudeState: nil, finishedAt: nil, newMailAt: nil)
+    public static let none = MascotEvents(claudeState: nil, finishedAt: nil, newMailAt: nil, attentionAt: nil, lastActivityAt: nil)
 
     /** Было «работает», стало «ждёт» — Claude закончил. Сессию просто закрыли — не праздник. */
     public func noting(claudeState state: SessionState?, now: TimeInterval) -> MascotEvents {
         let isFinished = claudeState == .working && state == .waiting
-        return MascotEvents(claudeState: state, finishedAt: isFinished ? now : finishedAt, newMailAt: newMailAt)
+        // Пока запрос висит, его начало не сдвигается — иначе остров раскрывался бы на каждом опросе
+        let attention = state == .attention ? (claudeState == .attention ? attentionAt : now) : nil
+        let isChange = state != claudeState || lastActivityAt == nil
+        return MascotEvents(
+            claudeState: state,
+            finishedAt: isFinished ? now : finishedAt,
+            newMailAt: newMailAt,
+            attentionAt: attention,
+            lastActivityAt: isChange ? now : lastActivityAt
+        )
     }
 
     public func notingNewMail(now: TimeInterval) -> MascotEvents {
-        MascotEvents(claudeState: claudeState, finishedAt: finishedAt, newMailAt: now)
+        MascotEvents(claudeState: claudeState, finishedAt: finishedAt, newMailAt: now, attentionAt: attentionAt, lastActivityAt: now)
     }
 }
 
@@ -52,43 +74,10 @@ public func mascotMood(claude: ClaudeStatus?, status: AgentStatus, events: Masco
     if let at = events.newMailAt, now - at < newMailDuration { moods.append(.newMail) }
     if status.needsAttention { moods.append(.problem) }
     if let limit = claude?.fiveHourLimit, limit.usedPercent >= tiredLimitPercent { moods.append(.tired) }
-    return moods.max() ?? .idle
-}
-
-public enum MascotEyes: Equatable, Sendable {
-    case open
-    case wide
-    /** ^ ^ */
-    case happy
-    /** — — */
-    case flat
-    /** Полуприкрытые. */
-    case tired
-}
-
-public enum MascotBadge: Equatable, Sendable {
-    /** Бегущие точки: работает. */
-    case dots
-    case exclamation
-    case envelope
-}
-
-/** Как выглядит настроение: глаза, их цвет и значок над маскотом. */
-public struct MascotStyle: Equatable, Sendable {
-    public let eyes: MascotEyes
-    public let color: Rgb
-    public let badge: MascotBadge?
-
-    /** [idleColor] — цвет компании, светлый тон: глаза светятся им в покое. */
-    public init(mood: MascotMood, idleColor: Rgb) {
-        switch mood {
-        case .idle: (eyes, color, badge) = (.open, idleColor, nil)
-        case .working: (eyes, color, badge) = (.open, Rgb(hex: 0x4DA3FF), .dots)
-        case .tired: (eyes, color, badge) = (.tired, Rgb(hex: 0xFB923C), nil)
-        case .problem: (eyes, color, badge) = (.flat, Rgb(hex: 0xF4505E), .exclamation)
-        case .newMail: (eyes, color, badge) = (.wide, idleColor, .envelope)
-        case .finished: (eyes, color, badge) = (.happy, Rgb(hex: 0x34D399), nil)
-        case .attention: (eyes, color, badge) = (.wide, Rgb(hex: 0xF5A524), .exclamation)
-        }
-    }
+    if let context = claude?.context, context.usedPercent >= tiredContextPercent { moods.append(.tired) }
+    let top = moods.max() ?? .idle
+    // Давно тихо — засыпает, даже уставшая или с проблемой входа: значок в строке меню о ней напомнит
+    let canSleep = top == .idle || top == .tired || top == .problem
+    guard canSleep, let last = events.lastActivityAt, now - last >= sleepAfter else { return top }
+    return .sleeping
 }

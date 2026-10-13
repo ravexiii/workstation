@@ -2,31 +2,28 @@ import AppKit
 import SwiftUI
 import WorkStationKit
 
-// Курсор на маскоте столько времени — он жмурится от удовольствия
-private let pettingDelay: TimeInterval = 0.8
-// Где курсор считается «на маскоте» — доля стороны его квадрата от середины
-private let pettingReach: CGFloat = 0.45
+// Пока кошечка следит за курсором или моргает — 30 кадров в секунду, иначе — сколько нужно её настроению
+private let lookFrameInterval: TimeInterval = 1.0 / 30
 
-/** Кадр, который сейчас на экране. Меняется, только пока маскот двигается: замер — SwiftUI ничего не перерисовывает. */
+/** Кадр, который сейчас на экране. Меняется, только пока кошечка двигается: замерла — SwiftUI ничего не перерисовывает. */
 @MainActor
 final class MascotModel: ObservableObject {
-    @Published private(set) var frame = MascotFrame.resting
+    @Published private(set) var frame = CatFrame.resting
 
-    func show(_ newFrame: MascotFrame) {
+    func show(_ newFrame: CatFrame) {
         if newFrame != frame { frame = newFrame }
     }
 }
 
-/** Рисует готовый кадр; кадры считает MascotEngine, как выглядит маскот — MascotPainter. */
+/** Рисует готовый кадр; кадры считает MascotEngine, как выглядит кошечка — CatPainter. */
 struct MascotView: View {
     @ObservedObject var mascot: MascotModel
-    let idleColor: Rgb
 
     var body: some View {
         // Кадр — значением в замыкании: замыкание новое, и Canvas точно перерисуется
         let frame = mascot.frame
         Canvas { context, size in
-            MascotPainter(frame: frame, idleColor: idleColor).draw(in: context, size: size)
+            CatPainter(frame: frame).draw(in: context, size: size)
         }
     }
 }
@@ -36,48 +33,34 @@ struct MascotInput {
     let now: TimeInterval
     let pointer: CGPoint
     let mascotCenter: CGPoint
-    let side: CGFloat
     let mood: MascotMood
     let moodStartedAt: TimeInterval
-    let isExpanded: Bool
     let isReduceMotion: Bool
 }
 
-/** Взгляд на курсор, моргание, «гладят ли» и движение по настроению — на каждом шаге новая поза. */
+/** Взгляд на курсор, моргание и движения по настроению — на каждом шаге новая поза и новый кадр. */
 @MainActor
 final class MascotEngine {
     private var pose = MascotPose.resting(at: islandClock())
-    private var pettingSince: TimeInterval?
 
-    /** @return кадр и нужны ли следующие кадры часто — пока голова доворачивается, маскот моргает или прыгает */
-    func step(_ input: MascotInput) -> (frame: MascotFrame, isMoving: Bool) {
-        let look = lookTarget(pointer: input.pointer, mascot: input.mascotCenter)
-        let advanced = pose.advanced(to: input.now, look: look, random: { Double.random(in: 0..<1) })
-        let isSettled = advanced.isSettled(towards: look, at: input.now)
-        pose = isSettled ? advanced.snapped(towards: look) : advanced
-
-        let distance = hypot(input.pointer.x - input.mascotCenter.x, input.pointer.y - input.mascotCenter.y)
-        let isOnMascot = input.isExpanded && distance < input.side * pettingReach
-        pettingSince = isOnMascot ? (pettingSince ?? input.now) : nil
-        let isPetted = pettingSince.map { input.now - $0 >= pettingDelay } ?? false
-
+    /** @return кадр и через сколько нужен следующий; nil — кошечка замерла, пока курсор не двинется */
+    func step(_ input: MascotInput) -> (frame: CatFrame, frameInterval: TimeInterval?) {
+        let target = lookTarget(pointer: input.pointer, mascot: input.mascotCenter)
+        let advanced = pose.advanced(to: input.now, look: target, random: { Double.random(in: 0..<1) })
+        let isSettled = advanced.isSettled(towards: target, at: input.now)
+        pose = isSettled ? advanced.snapped(towards: target) : advanced
         let elapsed = input.now - input.moodStartedAt
-        let isBodyMoving = !input.isReduceMotion && isMoodMoving(input.mood, elapsed: elapsed)
-        // Дыхание и бегущие точки видны только у крупного маскота — в тонком острове тело стоит
-        let isAnimated = !input.isReduceMotion && (input.isExpanded || isBodyMoving)
-        let motion = isAnimated ? moodMotion(input.mood, elapsed: elapsed, time: input.now) : .still
-        let frame = MascotFrame(
-            yaw: pose.yaw,
-            pitch: pose.pitch,
-            eyeOpenness: pose.eyeOpenness(at: input.now),
-            isPetted: isPetted,
+        let frame = catFrame(CatInput(
             mood: input.mood,
-            lift: motion.lift,
-            scaleX: motion.scaleX,
-            scaleY: motion.scaleY,
-            time: isAnimated ? input.now : 0
-        )
-        let isWaitingForPetting = pettingSince != nil && !isPetted
-        return (frame, isAnimated || !isSettled || isWaitingForPetting)
+            elapsed: elapsed,
+            time: input.now,
+            look: CGPoint(x: pose.lookX, y: pose.lookY),
+            eyeOpenness: pose.eyeOpenness(at: input.now),
+            isReduceMotion: input.isReduceMotion
+        ))
+        // Курсор и моргание важны, только пока кошечка свободна и следит; за работой и во сне — её собственный ритм
+        let isFollowing = [MascotMood.idle, .finished, .problem, .newMail].contains(input.mood)
+        if isFollowing && (!isSettled || frame.earTwitch != 0) { return (frame, lookFrameInterval) }
+        return (frame, input.isReduceMotion ? nil : catFrameInterval(input.mood, elapsed: elapsed))
     }
 }

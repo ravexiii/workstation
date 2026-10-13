@@ -1,22 +1,31 @@
 import CoreGraphics
 
 // Тонкий остров растёт только вправо от выреза: слева — меню приложения, у IDE оно доходит до самого выреза
-private let earWidth: CGFloat = 110
+private let earWidth: CGFloat = 72
 private let earPadding: CGFloat = 8
-private let compactMascotMaxSide: CGFloat = 36
-private let compactMascotInset: CGFloat = 2
-// Без выреза: маскот и счётчики в одной полосе
+// Без выреза: счётчики в полосе посередине сверху
 private let barWidth: CGFloat = 112
-private let barMascotInset: CGFloat = 3
 private let barHiddenWidth: CGFloat = 120
 private let barPadding: CGFloat = 6
 // Раскрытый остров: сводка под вырезом
 private let expandedWidth: CGFloat = 460
-private let expandedContentHeight: CGFloat = 160
-private let expandedMascotSide: CGFloat = 100
-private let expandedMascotLeft: CGFloat = 18
+private let expandedContentHeight: CGFloat = 150
+private let expandedPadding: CGFloat = 18
+// Оповещение: карточка под вырезом — уже раскрытого острова и ниже его
+private let alertWidth: CGFloat = 400
+private let alertContentHeight: CGFloat = 72
+private let alertPadding: CGFloat = 16
+// Ушки и штрихи кошечки заходят на нижний край острова — текст держится выше
+private let catOverlap: CGFloat = 12
+private let alertRadius: CGFloat = 22
 private let compactRadius: CGFloat = 10
 private let expandedRadius: CGFloat = 24
+// Кошечка: точек на единицу макета. Под вырезом — поменьше, под раскрытым островом — крупнее
+private let notchCatScale: CGFloat = 2.0
+private let barCatScale: CGFloat = 1.6
+private let openCatScale: CGFloat = 2.4
+// Глаза кошечки — на 9 единиц ниже края острова: от них она и смотрит на курсор
+private let catEyesBelowEdge: CGFloat = 9
 // У выреза наведение ловится чуть шире острова — к нему подводят курсор вверх «до упора»
 private let notchHoverMargin: CGFloat = 6
 // Сверху наведение ловится и за краем экрана: курсор, упёртый в верхний край, стоит ровно на нём
@@ -25,15 +34,17 @@ private let topReach: CGFloat = 2
 public enum IslandMode: Equatable, Sendable {
     /** Невидим: настройки выключили, Mac без человека или экран заблокирован. */
     case hidden
-    /** Тонкий, вокруг выреза: маскот и счётчики. */
+    /** Тонкий, вокруг выреза: счётчики, под ним кошечка. */
     case compact
     /** Раскрыт наведением или щелчком: сводка. */
     case expanded
+    /** Раскрылся сам: Claude ждёт разрешения, закончил или пришло письмо. */
+    case alert
 }
 
 /**
- * Размеры острова и где в нём маскот — в точках, начало в левом верхнем углу острова. Остров прижат к верхнему краю
- * экрана по центру; у экрана с вырезом его середина — сам вырез.
+ * Размеры острова в точках, начало — левый верхний угол острова. Остров прижат к верхнему краю экрана по центру;
+ * у экрана с вырезом его середина — сам вырез. Кошечка висит под островом: лапки на нижнем крае посередине экрана.
  */
 public struct IslandLayout: Equatable, Sendable {
     public let size: CGSize
@@ -41,10 +52,11 @@ public struct IslandLayout: Equatable, Sendable {
     public let offsetX: CGFloat
     public let bottomRadius: CGFloat
     public let isVisible: Bool
-    public let mascotCenter: CGPoint
-    /** Сторона квадрата, в котором рисуется маскот. */
-    public let mascotSide: CGFloat
-    /** Место для счётчиков: правое «ушко» или, без выреза, всё справа от маскота. */
+    /** Где кошечка держится за остров: середина экрана на нижнем крае острова (единица макета x = 13, y = 2). */
+    public let mascotAnchor: CGPoint
+    /** Точек на единицу макета кошечки. */
+    public let mascotScale: CGFloat
+    /** Место для содержимого: счётчики в ушке или полосе, сводка или текст оповещения. */
     public let accessoryFrame: CGRect
     /** Верх области под вырезом: у раскрытого острова там начинается сводка. */
     public let contentTop: CGFloat
@@ -52,48 +64,48 @@ public struct IslandLayout: Equatable, Sendable {
 
     public init(geometry: IslandGeometry, mode: IslandMode) {
         let bar = geometry.barHeight
-        hoverMargin = geometry.hasNotch || mode == .expanded ? notchHoverMargin : 0
+        hoverMargin = geometry.hasNotch || mode == .expanded || mode == .alert ? notchHoverMargin : 0
         contentTop = bar
         offsetX = mode == .compact && geometry.hasNotch ? earWidth / 2 : 0
         switch (mode, geometry.hasNotch) {
         case (.hidden, _):
             // Невидимый, но наведение на это место открывает остров: без выреза — полоса посередине сверху
-            let width = geometry.hasNotch ? geometry.notchWidth : barHiddenWidth
-            size = CGSize(width: width, height: bar)
+            size = CGSize(width: geometry.hasNotch ? geometry.notchWidth : barHiddenWidth, height: bar)
             bottomRadius = compactRadius
             isVisible = false
-            mascotSide = 0
-            mascotCenter = CGPoint(x: width / 2, y: bar / 2)
+            mascotScale = geometry.hasNotch ? notchCatScale : barCatScale
             accessoryFrame = .zero
         case (.compact, true):
             size = CGSize(width: geometry.notchWidth + earWidth, height: bar)
             bottomRadius = compactRadius
             isVisible = true
-            mascotSide = min(compactMascotMaxSide, bar - compactMascotInset)
-            mascotCenter = CGPoint(x: geometry.notchWidth + earPadding + mascotSide / 2, y: bar / 2)
-            let accessoryLeft = mascotCenter.x + mascotSide / 2 + 2
-            accessoryFrame = CGRect(x: accessoryLeft, y: 0, width: size.width - accessoryLeft - earPadding, height: bar)
+            mascotScale = notchCatScale
+            accessoryFrame = CGRect(x: geometry.notchWidth + earPadding, y: 0, width: earWidth - 2 * earPadding, height: bar)
         case (.compact, false):
             size = CGSize(width: barWidth, height: bar)
             bottomRadius = bar / 2
             isVisible = true
-            mascotSide = bar - barMascotInset
-            mascotCenter = CGPoint(x: barPadding + mascotSide / 2, y: bar / 2)
-            let accessoryLeft = barPadding + mascotSide + barPadding
-            accessoryFrame = CGRect(x: accessoryLeft, y: 0, width: barWidth - accessoryLeft - barPadding, height: bar)
+            mascotScale = barCatScale
+            accessoryFrame = CGRect(x: barPadding, y: 0, width: barWidth - 2 * barPadding, height: bar)
+        case (.alert, _):
+            size = CGSize(width: max(alertWidth, geometry.notchWidth + 2 * alertPadding), height: bar + alertContentHeight)
+            bottomRadius = alertRadius
+            isVisible = true
+            mascotScale = openCatScale
+            accessoryFrame = CGRect(x: alertPadding, y: bar, width: size.width - 2 * alertPadding, height: alertContentHeight - catOverlap)
         case (.expanded, _):
             size = CGSize(width: max(expandedWidth, geometry.notchWidth + 2 * earWidth), height: bar + expandedContentHeight)
             bottomRadius = expandedRadius
             isVisible = true
-            mascotSide = expandedMascotSide
-            mascotCenter = CGPoint(x: expandedMascotLeft + expandedMascotSide / 2, y: bar + expandedContentHeight / 2)
+            mascotScale = openCatScale
             accessoryFrame = CGRect(
-                x: expandedMascotLeft * 2 + expandedMascotSide,
+                x: expandedPadding,
                 y: bar,
-                width: size.width - expandedMascotLeft * 3 - expandedMascotSide,
-                height: expandedContentHeight
+                width: size.width - 2 * expandedPadding,
+                height: expandedContentHeight - expandedPadding
             )
         }
+        mascotAnchor = CGPoint(x: size.width / 2 - offsetX, y: size.height)
     }
 
     /** Остров на экране в координатах AppKit (y вверх): [centerX] — середина экрана, [top] — его верхний край. */
@@ -101,14 +113,14 @@ public struct IslandLayout: Equatable, Sendable {
         CGRect(x: centerX + offsetX - size.width / 2, y: top - size.height, width: size.width, height: size.height)
     }
 
-    /** Где наведение и щелчки достаются острову, а не окну под ним. */
+    /** Где наведение и щелчки достаются острову, а не окну под ним. Кошечка щелчки пропускает. */
     public func hoverFrame(centerX: CGFloat, top: CGFloat) -> CGRect {
         let island = frame(centerX: centerX, top: top).insetBy(dx: -hoverMargin, dy: -hoverMargin)
         return CGRect(x: island.minX, y: island.minY, width: island.width, height: max(island.maxY, top + topReach) - island.minY)
     }
 
-    /** Середина маскота на экране — туда, откуда он смотрит на курсор. */
+    /** Глаза кошечки на экране — оттуда она смотрит на курсор. */
     public func mascotScreenCenter(centerX: CGFloat, top: CGFloat) -> CGPoint {
-        CGPoint(x: frame(centerX: centerX, top: top).minX + mascotCenter.x, y: top - mascotCenter.y)
+        CGPoint(x: frame(centerX: centerX, top: top).minX + mascotAnchor.x, y: top - size.height - catEyesBelowEdge * mascotScale)
     }
 }
