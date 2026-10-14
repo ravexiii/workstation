@@ -82,9 +82,13 @@ enum DebugIsland {
             let big = try snapshot(MascotView(mascot: cat).frame(width: catViewWidth * catSheetScale, height: catViewHeight * catSheetScale))
             try big.write(to: directory.appendingPathComponent("cat-\(mood).png"))
         }
-        // Живое ушко в каждом состоянии Claude
-        for (claudeState, mood) in [(SessionState.working, MascotMood.working), (.attention, .attention), (.waiting, .idle)] {
-            model.show(claude: claudeSample(claudeState, fiveHour: 74))
+        // Живое ушко в каждом состоянии Claude и работающий Codex
+        let ears: [(SessionState, MascotMood, AgentKind)] = [
+            (.working, .working, .claude), (.attention, .attention, .claude), (.waiting, .idle, .claude), (.working, .working, .codex),
+        ]
+        for (claudeState, mood, agent) in ears {
+            model.show(claude: claudeSample(claudeState, fiveHour: 74, agent: agent))
+            let prefix = agent == .claude ? "ear" : "ear-\(agent.rawValue)"
             for (name, geometry) in [("notch", notched), ("bar", external)] {
                 let state = IslandState(geometry: geometry)
                 state.mode = .compact
@@ -92,7 +96,7 @@ enum DebugIsland {
                 state.mood = mood
                 state.mascot.show(stillFrame(mood: mood))
                 let png = try snapshot(IslandView(state: state, model: model, actions: noActions))
-                try png.write(to: directory.appendingPathComponent("ear-\(claudeState)-\(name).png"))
+                try png.write(to: directory.appendingPathComponent("\(prefix)-\(claudeState)-\(name).png"))
             }
         }
         model.show(claude: claudeSample(.attention, fiveHour: 42))
@@ -184,6 +188,11 @@ private let demoApprovals = [
         isComplete: true,
         project: "jira-lcd", change: "+2 −1", summary: "Edit · CheckoutViewModel.kt"
     ),
+    ApprovalRequest(
+        id: "demo-4", tool: "apply_patch",
+        detail: "Sources/IslandEar.swift\n@@ struct LiveEar\n−     let claude: ClaudeStatus?\n+     let focus: ClaudeFocus",
+        isComplete: true, project: "jira-lcd", change: "+1 −1", summary: "apply_patch · IslandEar.swift", agent: .codex
+    ),
 ]
 
 private let demoScenes: [DemoScene] = [
@@ -192,6 +201,7 @@ private let demoScenes: [DemoScene] = [
         model.show(claude: claudeSample(.waiting, fiveHour: 34))
     },
     DemoScene(title: "Claude работает") { $0.show(claude: claudeSample(.working, fiveHour: 41)) },
+    DemoScene(title: "Codex работает") { $0.show(claude: claudeSample(.working, fiveHour: 12, agent: .codex)) },
     DemoScene(title: "Claude закончил") { $0.show(claude: claudeSample(.waiting, fiveHour: 42)) },
     DemoScene(title: "Claude ждёт разрешения") { $0.show(claude: claudeSample(.attention, fiveHour: 42)) },
     DemoScene(title: "новое письмо") { model in
@@ -206,17 +216,22 @@ private let demoScenes: [DemoScene] = [
     },
 ]
 
-private func claudeSample(_ state: SessionState, fiveHour: Int) -> ClaudeStatus {
+private func claudeSample(_ state: SessionState, fiveHour: Int, agent: AgentKind = .claude) -> ClaudeStatus {
     let action = state == .attention ? "Bash · ./gradlew testDebugUnitTest" : "Edit · CheckoutViewModelTest.kt"
+    let limit = UsageLimit(usedPercent: fiveHour, resetsAt: Date().addingTimeInterval(2 * 3600))
+    let context = ContextUsage(usedPercent: 27, model: agent == .claude ? "Opus 5.5" : "gpt-5.5")
     let focus = ClaudeFocus(
         state: state, project: "jira-lcd", action: action,
-        turnStartedAt: Date().addingTimeInterval(-102), changedAt: Date()
+        turnStartedAt: Date().addingTimeInterval(-102), changedAt: Date(), agent: agent, fiveHourLimit: limit, context: context
     )
     return ClaudeStatus(
-        activity: ClaudeActivity(state: state, project: "jira-lcd", otherSessions: 1, focus: focus),
-        fiveHourLimit: UsageLimit(usedPercent: fiveHour, resetsAt: Date().addingTimeInterval(2 * 3600)),
+        activity: ClaudeActivity(
+            state: state, project: "jira-lcd", otherSessions: 1, focus: focus, agent: agent,
+            lastFinishedAgent: state == .waiting ? agent : nil
+        ),
+        fiveHourLimit: limit,
         weeklyLimit: UsageLimit(usedPercent: 18, resetsAt: Date().addingTimeInterval(4 * 86400)),
-        context: ContextUsage(usedPercent: 27, model: "Opus 5.5"),
+        context: context,
         service: nil
     )
 }

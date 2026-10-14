@@ -147,7 +147,7 @@ private struct IslandSettingsCard: View {
                 .disabled(!model.islandSettings.isEnabled)
                 Toggle(isOn: Binding(get: { model.islandSettings.answersPermissions }, set: { model.saveIsland(model.islandSettings.with(answersPermissions: $0)) })) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Отвечать на запросы разрешений Claude Code в острове").font(M3Font.bodyLarge)
+                        Text("Отвечать на запросы разрешений Claude Code и Codex в острове").font(M3Font.bodyLarge)
                         Text("Разрешить, запретить или отдать в терминал. Пока остров ждёт (до минуты), терминал вопрос не показывает. Опасные команды — удержанием, длинные — только в терминале.")
                             .font(M3Font.bodySmall)
                             .foregroundStyle(Color(m3.onSurfaceVariant))
@@ -174,8 +174,8 @@ private struct IslandSettingsCard: View {
 
     private func alertTitle(_ kind: IslandAlertKind) -> String {
         switch kind {
-        case .permission: return "Claude ждёт разрешения"
-        case .finished: return "Claude закончил"
+        case .permission: return "Claude или Codex ждёт разрешения"
+        case .finished: return "Claude или Codex закончил"
         case .newMail: return "пришло письмо"
         }
     }
@@ -263,7 +263,7 @@ private struct AboutCard: View {
         .confirmationDialog("Удалить WorkStation?", isPresented: $isConfirmingUninstall) {
             Button("Удалить", role: .destructive, action: model.uninstall)
         } message: {
-            Text("Уберутся автозапуск, настройки, токен и пароль из связки ключей, хуки Claude Code, лог и само приложение.")
+            Text("Уберутся автозапуск, настройки, токен и пароль из связки ключей, хуки Claude Code и Codex, лог и само приложение.")
         }
     }
 }

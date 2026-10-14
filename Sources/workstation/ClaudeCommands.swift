@@ -10,7 +10,7 @@ private let maxStatusLineInputBytes = 1024 * 1024
 enum ClaudeCommands {
     static func setup(arguments: [String], paths: AppPaths) throws {
         if arguments.contains("--remove") {
-            let backup = try updateClaudeSettings(at: paths.claudeSettingsFile) {
+            let backup = try updateAgentSettings(at: paths.claudeSettingsFile) {
                 removingClaudeIntegration(from: $0, binary: paths.installedBinary)
             }
             print(backup == nil ? "Хуков WorkStation в настройках Claude Code нет." : "Хуки WorkStation убраны из \(paths.display(paths.claudeSettingsFile)).")
@@ -25,7 +25,7 @@ enum ClaudeCommands {
             return
         }
         var keptForeignStatusLine = false
-        let backup = try updateClaudeSettings(at: paths.claudeSettingsFile) { settings in
+        let backup = try updateAgentSettings(at: paths.claudeSettingsFile) { settings in
             let change = installingClaudeIntegration(
                 into: settings,
                 binary: paths.installedBinary,

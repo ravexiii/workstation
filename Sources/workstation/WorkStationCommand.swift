@@ -1,10 +1,10 @@
 import AppKit
 import WorkStationKit
 
-let appVersion = "2.1.2"
+let appVersion = "2.2.0"
 
 private let usage = """
-    WorkStation \(appVersion) — доска Jira, почта Exchange и Claude Code в окне на Mac и на USB-дисплее.
+    WorkStation \(appVersion) — доска Jira, почта Exchange, Claude Code и Codex в окне на Mac и на USB-дисплее.
     Установка и настройка — в приложении: откройте WorkStation.app. Команды Терминала:
 
       workstation open                  открыть окно
@@ -14,8 +14,9 @@ private let usage = """
       workstation profile export <файл> профиль для коллег — из ваших настроек, без логина и секретов
       workstation profile show | reset  показать профиль или вернуть настройки по умолчанию
       workstation claude-setup [--remove] подключить (или убрать) Claude Code: хуки в ~/.claude/settings.json
+      workstation codex-setup [--remove]  подключить (или убрать) Codex: хуки в ~/.codex/hooks.json
       workstation preview <файл.png>    нарисовать страницы LCD в PNG
-      workstation uninstall             удалить всё: автозапуск, настройки, секреты, хуки Claude Code, приложение
+      workstation uninstall             удалить всё: автозапуск, настройки, секреты, хуки Claude Code и Codex, приложение
     """
 
 @main
@@ -90,7 +91,7 @@ struct WorkStationCommand {
             Lifecycle.status(paths: paths)
         case "uninstall":
             try Lifecycle.uninstall(paths: paths)
-            print("\(paths.product.displayName) удалён: автозапуск, настройки, секреты из связки ключей, хуки Claude Code, лог и приложение.")
+            print("\(paths.product.displayName) удалён: автозапуск, настройки, секреты из связки ключей, хуки Claude Code и Codex, лог и приложение.")
         case "profile":
             try ProfileCommands.run(arguments: Array(arguments.dropFirst()), paths: paths)
         case "claude-setup":
@@ -99,6 +100,10 @@ struct WorkStationCommand {
             ClaudeCommands.hook(event: arguments.dropFirst().first, paths: paths)
         case "claude-statusline":
             ClaudeCommands.statusLine(paths: paths)
+        case "codex-setup":
+            try CodexCommands.setup(arguments: Array(arguments.dropFirst()), paths: paths)
+        case "codex-hook":
+            CodexCommands.hook(event: arguments.dropFirst().first, paths: paths)
         case "render-icon" where arguments.count == 2:
             // Для scripts/package.sh: значок приложения из тех же цветов, что окно
             try writeAppIcns(to: URL(fileURLWithPath: arguments[1]))

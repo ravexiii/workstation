@@ -124,6 +124,21 @@ final class SessionActivityTests: XCTestCase {
         XCTAssertEqual(readSessionRecords(in: URL(fileURLWithPath: "/nonexistent/WorkStation/sessions")), [])
     }
 
+    func testMergesClaudeAndCodexAndRemembersWhoFinished() {
+        let at = now.timeIntervalSince1970
+        let summary = summarizeSessions([
+            SessionRecord(id: "claude", state: "waiting", cwd: "/p/a", at: at - 5, finished: at - 5),
+            SessionRecord(id: "codex", state: "attention", cwd: "/p/b", at: at - 30, agent: .codex),
+        ], now: now)
+
+        XCTAssertEqual(summary?.activity.agent, .codex)
+        XCTAssertEqual(summary?.activity.place, "Codex · b")
+        XCTAssertEqual(summary?.activity.focus?.agent, .codex)
+        XCTAssertEqual(summary?.focusSessionId, "codex")
+        XCTAssertEqual(summary?.activity.lastFinishedAgent, .claude)
+        XCTAssertEqual(summary?.activity.otherSessions, 1)
+    }
+
     private func record(_ state: String, id: String = UUID().uuidString, cwd: String? = nil, minutesAgo: Double) -> SessionRecord {
         SessionRecord(id: id, state: state, cwd: cwd, at: now.timeIntervalSince1970 - minutesAgo * 60)
     }

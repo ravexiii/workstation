@@ -40,10 +40,12 @@ public enum ApprovalDecision: String, Codable, Sendable {
     case terminal
 }
 
-/** Что Claude просит сделать — то, что видит человек в острове, когда решает. */
+/** Что Claude Code или Codex просит сделать — то, что видит человек в острове, когда решает. */
 public struct ApprovalRequest: Codable, Equatable, Identifiable, Sendable {
     /** Свой у каждого вызова хука: ответ уходит именно ему. */
     public let id: String
+    /** Кто спрашивает; nil — Claude Code: так пишут хуки до поддержки Codex. */
+    public let agent: AgentKind?
     public let tool: String
     /** Команда целиком; у правок файла — путь и сама правка строками «− / +»; у остального — весь вход. */
     public let detail: String
@@ -61,9 +63,10 @@ public struct ApprovalRequest: Codable, Equatable, Identifiable, Sendable {
 
     public init(
         id: String, tool: String, detail: String, isComplete: Bool, project: String?,
-        alwaysRule: String? = nil, risk: String? = nil, change: String? = nil, summary: String? = nil
+        alwaysRule: String? = nil, risk: String? = nil, change: String? = nil, summary: String? = nil, agent: AgentKind? = nil
     ) {
         self.id = id
+        self.agent = agent
         self.tool = tool
         self.detail = detail
         self.isComplete = isComplete
@@ -75,6 +78,8 @@ public struct ApprovalRequest: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var canAlwaysAllow: Bool { alwaysRule != nil && risk == nil && isComplete }
+
+    public var agentKind: AgentKind { agent ?? .claude }
 
     /**
      * Запрос, каким его можно показать: агент не верит хуку на слово — тексты чистятся заново, а «видно всё»
@@ -93,7 +98,8 @@ public struct ApprovalRequest: Codable, Equatable, Identifiable, Sendable {
             alwaysRule: rule,
             risk: risk.map { displaySafe($0, maxLength: 60) },
             change: change.map { displaySafe($0, maxLength: 20) },
-            summary: summary.map { displaySafe($0, maxLength: 80) }
+            summary: summary.map { displaySafe($0, maxLength: 80) },
+            agent: agent
         )
     }
 }
@@ -116,10 +122,12 @@ public func approvalDetailLines(_ detail: String) -> [ApprovalLine] {
 }
 
 /**
- * Запрос для острова из JSON хука PermissionRequest; nil — спрашивать в острове нечего или нельзя (вопрос с
- * вариантами, утверждение плана, непонятный вызов).
+ * Запрос для острова из JSON хука PermissionRequest Claude Code или Codex; nil — спрашивать в острове нечего или нельзя
+ * (вопрос с вариантами, утверждение плана, непонятный вызов).
  */
-public func approvalRequest(payload: [String: Any], id: String, projectDirectory: String?) -> ApprovalRequest? {
+public func approvalRequest(
+    payload: [String: Any], id: String, projectDirectory: String?, agent: AgentKind = .claude
+) -> ApprovalRequest? {
     guard let rawTool = payload["tool_name"] as? String, !rawTool.isEmpty, !terminalOnlyTools.contains(rawTool) else { return nil }
     let input = payload["tool_input"] as? [String: Any] ?? [:]
     let cwd = projectDirectory ?? payload["cwd"] as? String
@@ -135,17 +143,23 @@ public func approvalRequest(payload: [String: Any], id: String, projectDirectory
         alwaysRule: alwaysRule(payload["permission_suggestions"]),
         risk: approvalRisk(tool: rawTool, input: input, projectDirectory: cwd),
         change: changeSize(tool: rawTool, input: input),
-        summary: toolAction(payload).map { displaySafe($0, maxLength: 80) }
+        summary: toolAction(payload).map { displaySafe($0, maxLength: 80) },
+        agent: agent
     )
 }
 
-/** Ответ хука для Claude Code (stdout); nil — промолчать, и Claude Code спросит в терминале. */
-public func approvalHookOutput(_ decision: ApprovalDecision, payload: [String: Any]) -> Data? {
+/**
+ * Ответ хука для Claude Code или Codex (stdout); nil — промолчать, и агент спросит в терминале. Codex правил
+ * в ответе не принимает (с ними отказывает), поэтому «Всегда» для него — просто «разрешить».
+ */
+public func approvalHookOutput(_ decision: ApprovalDecision, payload: [String: Any], agent: AgentKind = .claude) -> Data? {
     let body: [String: Any]
     switch decision {
     case .terminal:
         return nil
     case .allow:
+        body = ["behavior": "allow"]
+    case .always where agent == .codex:
         body = ["behavior": "allow"]
     case .always:
         // Правила — ровно те, что показаны на карточке; кроме простых правил «Всегда» ничего не передаёт
@@ -165,21 +179,27 @@ public func approvalHookOutput(_ decision: ApprovalDecision, payload: [String: A
  * агента нет, на такой запрос остров не отвечает, человек не ответил за [timeout] или выбрал «в терминале».
  */
 public func answerPermissionFromIsland(
-    input: Data, projectDirectory: String?, socket: URL, timeout: TimeInterval, requestId: String = UUID().uuidString
+    input: Data, projectDirectory: String?, socket: URL, timeout: TimeInterval, requestId: String = UUID().uuidString,
+    agent: AgentKind = .claude
 ) -> Data? {
     guard let payload = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
-          let request = approvalRequest(payload: payload, id: requestId, projectDirectory: projectDirectory),
+          let request = approvalRequest(payload: payload, id: requestId, projectDirectory: projectDirectory, agent: agent),
           let decision = askForApproval(request, socket: socket, timeout: timeout)
     else { return nil }
-    return approvalHookOutput(decision, payload: payload)
+    return approvalHookOutput(decision, payload: payload, agent: agent)
 }
 
 // MARK: - Что показать
 
 /** Текст вызова и показан ли он весь (isWhole = false — у вызова есть поля, которых на карточке нет). */
 private func approvalDetail(tool: String, input: [String: Any], projectDirectory: String?) -> (text: String, isWhole: Bool) {
+    // Причину (description) пишет сама модель — на карточку она не идёт: разрешают то, что выполнится
     if tool == "Bash", let command = input["command"] as? String {
         return (command, input.keys.allSatisfy(plainBashKeys.contains))
+    }
+    if tool == applyPatchTool, let patch = input["command"] as? String {
+        let shown = applyPatchDetail(patch) { shownPath($0, projectDirectory: projectDirectory) }
+        return (shown.text, shown.isWhole && input.keys.allSatisfy { $0 == "command" })
     }
     if let keys = editKeys[tool], let path = input["file_path"] as? String {
         let lines = [shownPath(path, projectDirectory: projectDirectory)] + editLines(tool: tool, input: input)
@@ -304,6 +324,8 @@ private func changeSize(tool: String, input: [String: Any]) -> String? {
         return "+\(edits.map { lines($0["new_string"]) }.reduce(0, +)) −\(edits.map { lines($0["old_string"]) }.reduce(0, +))"
     case "Write":
         return "+\(lines(input["content"]))"
+    case applyPatchTool:
+        return (input["command"] as? String).flatMap(applyPatchChangeSize)
     default:
         return nil
     }

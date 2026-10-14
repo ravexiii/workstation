@@ -50,7 +50,7 @@ public struct AppPaths: Sendable {
     public var profileFile: URL { supportDirectory.appendingPathComponent("profile.json") }
     /** Остров у выреза: показывать ли и на каком экране. */
     public var islandSettingsFile: URL { supportDirectory.appendingPathComponent("island.json") }
-    /** Через него хук Claude Code спрашивает разрешение в острове; есть, пока агент работает. */
+    /** Через него хуки Claude Code и Codex спрашивают разрешение в острове; есть, пока агент работает. */
     public var approvalSocketFile: URL { supportDirectory.appendingPathComponent("approvals.sock") }
     public var launchAgentFile: URL { home.appendingPathComponent("Library/LaunchAgents/\(product.launchAgentLabel).plist") }
     public var logFile: URL { home.appendingPathComponent("Library/Logs/\(product.directoryName).log") }
@@ -58,6 +58,11 @@ public struct AppPaths: Sendable {
         ClaudeFiles(claudeDirectory: home.appendingPathComponent(".claude"), integrationName: product.directoryName)
     }
     public var claudeSettingsFile: URL { home.appendingPathComponent(".claude/settings.json") }
+    /** Файлы хуков Codex — в ~/.codex/<WorkStation>, в том же формате, что у Claude Code. */
+    public var codexFiles: ClaudeFiles {
+        ClaudeFiles(claudeDirectory: home.appendingPathComponent(".codex"), integrationName: product.directoryName)
+    }
+    public var codexHooksFile: URL { home.appendingPathComponent(".codex/hooks.json") }
 }
 
 /** Читает config.json; нет файла — доска ещё не выбрана. */
@@ -83,8 +88,10 @@ func writeSettings<Settings: Encodable>(_ settings: Settings, to file: URL, path
  * агент при запуске закрывает их.
  */
 public func restrictSupportFiles(paths: AppPaths) {
-    let files = paths.claudeFiles
-    let directories = [paths.supportDirectory, files.integrationDirectory, files.sessionsDirectory, files.statusLineDirectory]
+    let agentDirectories = [paths.claudeFiles, paths.codexFiles].flatMap { files in
+        [files.integrationDirectory, files.sessionsDirectory, files.statusLineDirectory]
+    }
+    let directories = [paths.supportDirectory] + agentDirectories
     for item in directories where FileManager.default.fileExists(atPath: item.path) {
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: item.path)
     }

@@ -147,7 +147,7 @@ private struct InstallerContent: View {
 
     private var subtitle: String {
         if let installed = model.installedVersion { return "Установлена версия \(installed) → \(appVersion)" }
-        return "Доска Jira, почта и Claude Code — в окне и на USB-дисплее"
+        return "Доска Jira, почта, Claude Code и Codex — в окне и на USB-дисплее"
     }
 
     @ViewBuilder private var content: some View {

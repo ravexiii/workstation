@@ -1,7 +1,7 @@
 import Foundation
 import WorkStationKit
 
-/** Запрос в очереди острова и когда хук перестанет ждать (тогда Claude Code спросит в терминале). */
+/** Запрос в очереди острова и когда хук перестанет ждать (тогда Claude Code или Codex спросит в терминале). */
 struct PendingApproval: Equatable, Identifiable {
     let request: ApprovalRequest
     let deadline: Date
@@ -50,9 +50,10 @@ final class ApprovalCenter: ObservableObject {
     func answer(_ id: String, _ decision: ApprovalDecision) {
         guard let item = pending.first(where: { $0.id == id }) else { return }
         pending.removeAll { $0.id == id }
-        let what = [item.request.summary ?? item.request.tool, item.request.project].compactMap { $0 }.joined(separator: " · ")
+        let what = [item.request.agentKind.displayName, item.request.summary ?? item.request.tool, item.request.project]
+            .compactMap { $0 }.joined(separator: " · ")
         let text = decisionText(decision)
-        // В журнал — только то, что дошло до Claude Code: хук мог уже сдаться
+        // В журнал — только то, что дошло до агента: хук мог уже сдаться
         server?.reply(id, decision) { isDelivered in
             log(isDelivered ? "Остров: \(text) — \(what)" : "Остров: ответ не успел, вопрос уже в терминале — \(what)")
         }
@@ -68,7 +69,7 @@ final class ApprovalCenter: ObservableObject {
         pending.append(PendingApproval(request: request, deadline: Date().addingTimeInterval(islandApprovalWait)))
     }
 
-    /** Хук перестал ждать: Esc в Claude Code или таймаут — вопрос уже в терминале. */
+    /** Хук перестал ждать: Esc в Claude Code или Codex, таймаут — вопрос уже в терминале. */
     private func forget(_ id: String) {
         pending.removeAll { $0.id == id }
     }

@@ -57,10 +57,10 @@ struct IslandSummary: View {
     }
 
     private var claudeText: String {
-        guard model.isClaudeConnected || model.claude?.activity != nil else { return "не подключён" }
+        guard model.isClaudeConnected || model.isCodexConnected || model.claude?.activity != nil else { return "не подключён" }
         guard let activity = model.claude?.activity else { return "нет открытых сессий" }
         let others = activity.otherSessions > 0 ? " +\(activity.otherSessions)" : ""
-        return [activityText(activity.state), activity.project].compactMap { $0 }.joined(separator: " · ") + others
+        return [activityText(activity.state), activity.place].compactMap { $0 }.joined(separator: " · ") + others
     }
 
     private var limitsText: String? {

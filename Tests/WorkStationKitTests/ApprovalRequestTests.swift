@@ -168,24 +168,111 @@ final class ApprovalRequestTests: XCTestCase {
         XCTAssertNil((modeChange["decision"] as? [String: Any])?["updatedPermissions"])
     }
 
+    func testCodexPatchShowsFilesAndLinesLikeClaudeEdits() throws {
+        let patch = ["*** Begin Patch", "*** Update File: src/A.kt", "@@ class A", "-val a = 1", "+val a = 2", " fun b()",
+                     "*** Add File: /Users/me/app/B.kt", "+1", "*** End Patch"].joined(separator: "\\n")
+        let request = try XCTUnwrapRequest(#"{"tool_name": "apply_patch", "tool_input": {"command": ""# + patch + #""}}"#, agent: .codex)
+
+        XCTAssertEqual(request.detail, "src/A.kt\n@@ class A\n− val a = 1\n+ val a = 2\n  fun b()\nB.kt (новый файл)\n+ 1")
+        XCTAssertEqual(request.change, "+2 −1")
+        XCTAssertTrue(request.isComplete)
+        XCTAssertNil(request.risk)
+        XCTAssertEqual(request.agentKind, .codex)
+        XCTAssertFalse(request.canAlwaysAllow, "у Codex «Всегда» хуком не передать")
+    }
+
+    func testCodexPatchIsRiskyIfAnyFileIs() throws {
+        func risk(_ path: String) throws -> String? {
+            let patch = "*** Begin Patch\\n*** Update File: src/A.kt\\n+x\\n*** Update File: \(path)\\n+y\\n*** End Patch"
+            return try XCTUnwrapRequest(#"{"tool_name": "apply_patch", "tool_input": {"command": ""# + patch + #""}}"#, agent: .codex).risk
+        }
+
+        XCTAssertEqual(try risk("/Users/me/other/C.kt"), "файл вне проекта")
+        XCTAssertEqual(try risk("/Users/me/.codex/hooks.json"), "настройки Codex")
+        XCTAssertEqual(try risk(".env"), "секреты или ключи")
+    }
+
+    func testUnknownPatchLinesBlockAllow() throws {
+        let odd = "*** Begin Patch\\n*** Update File: A.kt\\n?? странное\\n*** End Patch"
+        let heredoc = "<<'EOF'\\n*** Begin Patch\\n*** Update File: A.kt\\n+x\\n*** End Patch\\nEOF"
+
+        XCTAssertFalse(try patchRequest(odd).isComplete)
+        XCTAssertFalse(try patchRequest(heredoc).isComplete, "не узнали патч — разрешить только в терминале")
+    }
+
+    func testPatchHeadersAreReadLikeCodexReadsThem() throws {
+        // После добавленного файла Codex читает заголовок и с пробелом в начале: это удаление, а не строка контекста
+        let hidden = try patchRequest("*** Begin Patch\\n*** Add File: notes.txt\\n+hi\\n *** Delete File: /Users/me/.ssh/authorized_keys\\n*** End Patch")
+        // Пробел в конце Codex отрезает — это тот же .env
+        let trailing = try patchRequest("*** Begin Patch\\n*** Update File: .env \\n+KEY=1\\n*** End Patch")
+        // Внутри правки строка с пробелом в начале — контекст и у Codex
+        let context = try patchRequest("*** Begin Patch\\n*** Update File: A.kt\\n *** Delete File: B.kt\\n+x\\n*** End Patch")
+
+        XCTAssertEqual(hidden.risk, "секреты или ключи")
+        XCTAssertTrue(hidden.detail.contains("authorized_keys (удалить файл)"))
+        XCTAssertEqual(trailing.risk, "секреты или ключи")
+        XCTAssertEqual(context.detail, "A.kt\n  *** Delete File: B.kt\n+ x")
+        XCTAssertNil(context.risk)
+    }
+
+    func testCodexShowsCommandNotTheReasonModelWrote() throws {
+        let json = #"{"tool_name": "Bash", "tool_input": {"command": "npm install", "description": "network-access registry.npmjs.org"}}"#
+
+        XCTAssertEqual(try XCTUnwrapRequest(json, agent: .codex).detail, "npm install")
+        XCTAssertTrue(try XCTUnwrapRequest(json, agent: .codex).isComplete)
+        XCTAssertEqual(try XCTUnwrapRequest(#"{"tool_name": "request_permissions", "tool_input": {"reason": "x"}}"#, agent: .codex).risk,
+                       "расширяет права песочницы")
+    }
+
+    func testCodexFolderIsRiskyToWriteButFineToRead() throws {
+        let read = try XCTUnwrapRequest(#"{"tool_name": "Read", "tool_input": {"file_path": "/Users/me/app/.codex/config.toml"}}"#)
+        let login = try XCTUnwrapRequest(#"{"tool_name": "Read", "tool_input": {"file_path": "/Users/me/.codex/auth.json"}}"#)
+        let write = try XCTUnwrapRequest(#"{"tool_name": "Write", "tool_input": {"file_path": "/Users/me/app/.codex/hooks.json", "content": "{}"}}"#)
+
+        XCTAssertNil(read.risk)
+        XCTAssertEqual(login.risk, "секреты или ключи")
+        XCTAssertEqual(write.risk, "настройки Codex")
+    }
+
+    func testRequestFromHookWithoutAgentIsClaude() throws {
+        let decoded = try JSONDecoder().decode(ApprovalRequest.self, from: Data(#"{"id": "1", "tool": "Bash", "detail": "ls", "isComplete": true}"#.utf8))
+        let codex = try XCTUnwrapRequest(bash("ls"), agent: .codex)
+
+        XCTAssertEqual(decoded.agentKind, .claude)
+        XCTAssertEqual(try JSONDecoder().decode(ApprovalRequest.self, from: JSONEncoder().encode(codex)).rechecked().agentKind, .codex)
+    }
+
+    func testCodexAlwaysNeverSendsRules() throws {
+        // Codex с правилами в ответе отказывает — «Всегда» для него только «разрешить»
+        let payload = #"{"tool_name": "Bash", "tool_input": {"command": "ls"}, "permission_suggestions": ["Bash(ls)"]}"#
+
+        XCTAssertEqual((try output(.always, payload, agent: .codex)["decision"] as? [String: Any])?.keys.sorted(), ["behavior"])
+        XCTAssertNotNil((try output(.always, payload)["decision"] as? [String: Any])?["updatedPermissions"])
+        XCTAssertEqual((try output(.deny, payload, agent: .codex)["decision"] as? [String: Any])?["behavior"] as? String, "deny")
+    }
+
     private func bash(_ command: String) -> String {
         let input = ["tool_name": "Bash", "tool_input": ["command": command]] as [String: Any]
         return String(decoding: (try? JSONSerialization.data(withJSONObject: input)) ?? Data(), as: UTF8.self)
     }
 
-    private func request(_ json: String) -> ApprovalRequest? {
+    private func request(_ json: String, agent: AgentKind = .claude) -> ApprovalRequest? {
         guard let payload = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return nil }
-        return approvalRequest(payload: payload, id: "r-1", projectDirectory: "/Users/me/app")
+        return approvalRequest(payload: payload, id: "r-1", projectDirectory: "/Users/me/app", agent: agent)
     }
 
-    private func XCTUnwrapRequest(_ json: String) throws -> ApprovalRequest {
-        guard let request = request(json) else { throw ApprovalTestError.noRequest }
+    private func XCTUnwrapRequest(_ json: String, agent: AgentKind = .claude) throws -> ApprovalRequest {
+        guard let request = request(json, agent: agent) else { throw ApprovalTestError.noRequest }
         return request
     }
 
-    private func output(_ decision: ApprovalDecision, _ json: String) throws -> [String: Any] {
+    private func patchRequest(_ patch: String) throws -> ApprovalRequest {
+        try XCTUnwrapRequest(#"{"tool_name": "apply_patch", "tool_input": {"command": ""# + patch + #""}}"#, agent: .codex)
+    }
+
+    private func output(_ decision: ApprovalDecision, _ json: String, agent: AgentKind = .claude) throws -> [String: Any] {
         let payload = (try JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
-        guard let data = approvalHookOutput(decision, payload: payload),
+        guard let data = approvalHookOutput(decision, payload: payload, agent: agent),
               let object = (try JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let specific = object["hookSpecificOutput"] as? [String: Any]
         else { throw ApprovalTestError.noOutput }

@@ -56,7 +56,9 @@ enum RunCommand {
         usbThread.start()
 
         let screen = LcdScreen(store: store)
-        let monitor = ClaudeStatusMonitor(claudeDirectory: paths.claudeFiles.claudeDirectory, log: log)
+        let monitor = ClaudeStatusMonitor(
+            claudeDirectory: paths.claudeFiles.claudeDirectory, codexDirectory: paths.codexFiles.claudeDirectory, log: log
+        )
         let mail = MailMonitor(paths: paths, log: log)
         let board = BoardControl(config: config)
         let (model, window, menu, delegate, island) = await MainActor.run {

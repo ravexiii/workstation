@@ -145,7 +145,7 @@ private struct ClaudeSummaryCard: View {
                 }
                 if let claude = model.claude {
                     ClaudeGauges(status: claude)
-                    if let project = claude.activity?.project {
+                    if let project = claude.activity?.place {
                         Text("Проект: \(project)").font(M3Font.bodySmall).foregroundStyle(Color(m3.onSurfaceVariant))
                     }
                 } else {

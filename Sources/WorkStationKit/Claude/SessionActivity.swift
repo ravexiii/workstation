@@ -12,9 +12,11 @@ private let maxActionLength = 80
 // Часы хука и агента — одни, но запись файла и чтение разнесены во времени
 private let clockSkew: TimeInterval = 60
 
-/** Файл сессии sessions/<id>.json, который пишет хук `workstation claude-hook`. */
+/** Файл сессии sessions/<id>.json, который пишет хук `workstation claude-hook` или `workstation codex-hook`. */
 struct SessionRecord: Equatable {
     let id: String
+    /** Из какой папки: у Claude Code и Codex свои. */
+    let agent: AgentKind
     let state: String
     let cwd: String?
     let at: TimeInterval
@@ -25,8 +27,12 @@ struct SessionRecord: Equatable {
     /** Когда кончился последний ход. */
     let finished: TimeInterval?
 
-    init(id: String, state: String, cwd: String?, at: TimeInterval, action: String? = nil, since: TimeInterval? = nil, finished: TimeInterval? = nil) {
+    init(
+        id: String, state: String, cwd: String?, at: TimeInterval, action: String? = nil, since: TimeInterval? = nil,
+        finished: TimeInterval? = nil, agent: AgentKind = .claude
+    ) {
         self.id = id
+        self.agent = agent
         self.state = state
         self.cwd = cwd
         self.at = at
@@ -46,11 +52,17 @@ private struct SessionFile: Decodable {
     let finished: TimeInterval?
 }
 
-/**
- * Самая срочная живая сессия и её id — по нему берётся контекст из снимка statusLine этой же сессии.
- * nil — живых сессий нет.
- */
-func summarizeSessions(_ records: [SessionRecord], now: Date) -> (activity: ClaudeActivity, sessionId: String)? {
+/** Сводка сессий и чьи снимки читать: контекст — у показанной сессии, лимиты — у агента сессии на острове. */
+struct SessionSummary {
+    let activity: ClaudeActivity
+    /** Самая срочная сессия — её показывает карточка. */
+    let sessionId: String
+    /** Сессия острова — ClaudeActivity.focus. */
+    let focusSessionId: String
+}
+
+/** Самая срочная живая сессия Claude Code или Codex и сессия для острова; nil — живых сессий нет. */
+func summarizeSessions(_ records: [SessionRecord], now: Date) -> SessionSummary? {
     let live = records.compactMap { record -> (state: SessionState, record: SessionRecord)? in
         let age = now.timeIntervalSince1970 - record.at
         guard age < sessionExpiry, let state = sessionState(record.state) else { return nil }
@@ -69,17 +81,22 @@ func summarizeSessions(_ records: [SessionRecord], now: Date) -> (activity: Clau
         project: projectName(focused.record),
         action: focused.record.action.map { displaySafe($0, maxLength: maxActionLength) },
         turnStartedAt: plausible(focused.record.since, record: focused.record, now: nowSeconds).map(Date.init(timeIntervalSince1970:)),
-        changedAt: Date(timeIntervalSince1970: focused.record.at)
+        changedAt: Date(timeIntervalSince1970: focused.record.at),
+        agent: focused.record.agent
     )
-    let lastFinished = live.compactMap { plausible($0.record.finished, record: $0.record, now: nowSeconds) }.max()
+    let lastFinished = live
+        .compactMap { item in plausible(item.record.finished, record: item.record, now: nowSeconds).map { (at: $0, agent: item.record.agent) } }
+        .max { $0.at < $1.at }
     let activity = ClaudeActivity(
         state: top.state,
         project: projectName(top.record),
         otherSessions: live.count - 1,
         focus: focus,
-        lastFinishedAt: lastFinished.map(Date.init(timeIntervalSince1970:))
+        lastFinishedAt: lastFinished.map { Date(timeIntervalSince1970: $0.at) },
+        agent: top.record.agent,
+        lastFinishedAgent: lastFinished?.agent
     )
-    return (activity, top.record.id)
+    return SessionSummary(activity: activity, sessionId: top.record.id, focusSessionId: focused.record.id)
 }
 
 /** Время из файла сессии, если оно правдоподобно: не из будущего и не старше самой сессии. */
@@ -101,8 +118,8 @@ private func islandRank(_ state: SessionState) -> Int {
     }
 }
 
-/** Читает файлы сессий из [directory]; битые и недописанные файлы пропускает. */
-func readSessionRecords(in directory: URL) -> [SessionRecord] {
+/** Читает файлы сессий [agent] из [directory]; битые и недописанные файлы пропускает. */
+func readSessionRecords(in directory: URL, agent: AgentKind = .claude) -> [SessionRecord] {
     jsonFiles(in: directory).compactMap { file in
         guard let data = readSmallFile(file.url), let content = try? JSONDecoder().decode(SessionFile.self, from: data),
               content.at.isFinite
@@ -114,7 +131,8 @@ func readSessionRecords(in directory: URL) -> [SessionRecord] {
             at: content.at,
             action: content.action,
             since: content.since,
-            finished: content.finished
+            finished: content.finished,
+            agent: agent
         )
     }
 }

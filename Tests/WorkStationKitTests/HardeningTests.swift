@@ -48,7 +48,7 @@ final class HardeningTests: XCTestCase {
             try Data("{}".utf8).write(to: file.appendingPathExtension("bak-workstation-\(time)"))
         }
 
-        let backup = try updateClaudeSettings(at: file, now: Date(timeIntervalSince1970: 2000)) { $0.merging(["a": 1]) { $1 } }
+        let backup = try updateAgentSettings(at: file, now: Date(timeIntervalSince1970: 2000)) { $0.merging(["a": 1]) { $1 } }
 
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.contains(".bak-") }.sorted()
         XCTAssertEqual(names, ["settings.json.bak-workstation-1000", "settings.json.bak-workstation-2000", "settings.json.bak-workstation-900"])

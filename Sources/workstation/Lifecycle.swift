@@ -98,7 +98,7 @@ enum Lifecycle {
         LaunchAgent(paths: legacy).uninstall()
         CommandLink(paths: legacy).uninstall()
         try? FileManager.default.removeItem(at: legacy.installedApp)
-        _ = try? updateClaudeSettings(at: legacy.claudeSettingsFile) { removingClaudeIntegration(from: $0, binary: legacy.installedBinary) }
+        _ = try? updateAgentSettings(at: legacy.claudeSettingsFile) { removingClaudeIntegration(from: $0, binary: legacy.installedBinary) }
         for item in [legacy.supportDirectory, legacy.claudeFiles.integrationDirectory, legacy.logFile] {
             try? FileManager.default.removeItem(at: item)
         }
@@ -109,7 +109,7 @@ enum Lifecycle {
     @discardableResult
     static func connectClaude(paths: AppPaths, replaceStatusLine: Bool = false) -> ClaudeSettingsChange? {
         var change: ClaudeSettingsChange?
-        _ = try? updateClaudeSettings(at: paths.claudeSettingsFile) { settings in
+        _ = try? updateAgentSettings(at: paths.claudeSettingsFile) { settings in
             let result = installingClaudeIntegration(into: settings, binary: paths.installedBinary, replaceStatusLine: replaceStatusLine)
             change = result
             return result.settings
@@ -124,9 +124,14 @@ enum Lifecycle {
     static func uninstall(paths: AppPaths) throws {
         var problems: [String] = []
         do {
-            try updateClaudeSettings(at: paths.claudeSettingsFile) { removingClaudeIntegration(from: $0, binary: paths.installedBinary) }
+            try updateAgentSettings(at: paths.claudeSettingsFile) { removingClaudeIntegration(from: $0, binary: paths.installedBinary) }
         } catch {
             problems.append("хуки Claude Code: \(error.localizedDescription)")
+        }
+        do {
+            try updateAgentSettings(at: paths.codexHooksFile) { removingCodexIntegration(from: $0, binary: paths.installedBinary) }
+        } catch {
+            problems.append("хуки Codex: \(error.localizedDescription)")
         }
         if let board = try? loadBoardSettings(paths: paths) {
             do {
@@ -142,7 +147,8 @@ enum Lifecycle {
                 problems.append("пароль почты: \(error.localizedDescription)")
             }
         }
-        for item in [paths.supportDirectory, paths.claudeFiles.integrationDirectory, paths.logFile, paths.installedApp]
+        let items = [paths.supportDirectory, paths.claudeFiles.integrationDirectory, paths.codexFiles.integrationDirectory, paths.logFile, paths.installedApp]
+        for item in items
             where FileManager.default.fileExists(atPath: item.path) {
             do {
                 try FileManager.default.removeItem(at: item)
@@ -173,6 +179,8 @@ enum Lifecycle {
         let mail = (try? loadMailSettings(paths: paths)) ?? nil
         let settings = (try? Data(contentsOf: paths.claudeSettingsFile))
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let codexHooks = (try? Data(contentsOf: paths.codexHooksFile))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let profile = loadCompanyProfile(paths: paths)
         print("""
             \(paths.product.displayName) \(appVersion)
@@ -184,6 +192,7 @@ enum Lifecycle {
               Почта:       \(mail.map { $0.summary + (isMailSetupNeeded(paths: paths) ? " — нужно войти заново" : "") } ?? "не подключена")
               На LCD:      \(isBoardHidden(paths: paths) ? "заставка, доска скрыта" : "доска")
               Claude Code: \(settings.map { hasClaudeIntegration($0, binary: paths.installedBinary) } == true ? "подключён" : "не подключён")
+              Codex:       \(codexHooks.map { hasCodexIntegration($0, binary: paths.installedBinary) } == true ? "подключён" : "не подключён")
             """)
         let tail = logTail(paths.logFile)
         guard !tail.isEmpty else { return }

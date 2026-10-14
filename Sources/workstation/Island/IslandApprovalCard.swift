@@ -14,7 +14,7 @@ private let armDelay: Duration = .milliseconds(600)
 private let holdDuration: Double = 1.2
 
 /**
- * Запрос разрешения Claude Code с кнопками. Разрешить можно только то, что видно целиком; опасное — удержанием;
+ * Запрос разрешения Claude Code или Codex с кнопками. Разрешить можно только то, что видно целиком; опасное — удержанием;
  * «Всегда» показывает правило, которое добавится. «В терминале» отдаёт вопрос туда сразу.
  */
 struct IslandApprovalCard: View {
@@ -68,7 +68,7 @@ struct IslandApprovalCard: View {
     private var header: some View {
         HStack(spacing: 6) {
             Circle().fill(attention).frame(width: 7, height: 7)
-            Text("Claude просит разрешения").font(.system(size: 13, weight: .semibold)).foregroundStyle(primaryText)
+            Text("\(request.agentKind.displayName) просит разрешения").font(.system(size: 13, weight: .semibold)).foregroundStyle(primaryText)
             if let project = request.project {
                 Text("· \(project)").font(.system(size: 12)).foregroundStyle(secondaryText)
             }

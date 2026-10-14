@@ -5,7 +5,7 @@ import WorkStationKit
 private let warningPercent = 70
 private let criticalPercent = 90
 
-/** Claude Code: что делает сейчас, лимиты и контекст, статус сервиса и подключение хуков. */
+/** Claude Code и Codex: что делает сейчас, лимиты и контекст, статус сервиса и подключение хуков. */
 struct ClaudeScreen: View {
     @ObservedObject var model: AppModel
     @State private var isConfirmingConnect = false
@@ -27,7 +27,7 @@ struct ClaudeScreen: View {
                             }
                         }
                         if let activity = claude.activity {
-                            InfoRow(label: "Проект", value: activity.project ?? "—")
+                            InfoRow(label: "Проект", value: activity.place ?? "—")
                             if activity.otherSessions > 0 { InfoRow(label: "Ещё сессий", value: "\(activity.otherSessions)") }
                         } else {
                             Text("Нет открытых сессий").font(M3Font.bodyMedium).foregroundStyle(Color(m3.onSurfaceVariant))
@@ -66,6 +66,7 @@ struct ClaudeScreen: View {
                     }
                 }
             }
+            CodexConnectionCard(model: model)
         }
         .confirmationDialog("Подключить Claude Code?", isPresented: $isConfirmingConnect) {
             Button("Подключить") { model.connectClaude(replaceStatusLine: false) }
@@ -147,5 +148,47 @@ struct ClaudeGauges: View {
         formatter.locale = Locale(identifier: "ru_RU")
         formatter.dateFormat = format
         return formatter.string(from: date)
+    }
+}
+
+/** Codex: хуки в ~/.codex/hooks.json — его сессии, лимиты и запросы разрешений в острове, как у Claude Code. */
+private struct CodexConnectionCard: View {
+    @ObservedObject var model: AppModel
+    @State private var isConfirmingConnect = false
+    @State private var isConfirmingDisconnect = false
+    @Environment(\.m3) private var m3
+
+    var body: some View {
+        MCard(style: .outlined) {
+            VStack(alignment: .leading, spacing: 12) {
+                CardHeader(title: "Codex", systemImage: "terminal") {
+                    MChip(text: model.isCodexConnected ? "подключено" : "не подключено", isSelected: model.isCodexConnected)
+                }
+                Text("Хуки в ~/.codex/hooks.json сообщают острову, что делает Codex, его лимиты и запросы разрешений. Codex запускает новые хуки только после проверки: в Codex наберите /hooks и доверьте хукам WorkStation.")
+                    .font(M3Font.bodyMedium)
+                    .foregroundStyle(Color(m3.onSurfaceVariant))
+                if !model.isCodexInstalled {
+                    Text("Codex на этом Mac не найден (нет ~/.codex).").font(M3Font.bodyMedium).foregroundStyle(Color(m3.error))
+                }
+                HStack {
+                    Button(model.isCodexConnected ? "Подключить заново…" : "Подключить…") { isConfirmingConnect = true }
+                        .buttonStyle(.filled)
+                        .disabled(!model.isCodexInstalled)
+                    if model.isCodexConnected {
+                        Button("Отключить…") { isConfirmingDisconnect = true }.buttonStyle(.textOnly)
+                    }
+                }
+            }
+        }
+        .confirmationDialog("Подключить Codex?", isPresented: $isConfirmingConnect) {
+            Button("Подключить", action: model.connectCodex)
+        } message: {
+            Text("В ~/.codex/hooks.json добавятся хуки; бэкап — рядом. Потом в Codex: /hooks → доверить хукам WorkStation.")
+        }
+        .confirmationDialog("Отключить Codex?", isPresented: $isConfirmingDisconnect) {
+            Button("Отключить", role: .destructive, action: model.disconnectCodex)
+        } message: {
+            Text("Хуки уберутся из ~/.codex/hooks.json, бэкап сохранится рядом.")
+        }
     }
 }

@@ -20,6 +20,8 @@ private let secretFolders: Set<String> = [".ssh", ".aws", ".gnupg", ".kube", ".d
 private let secretFiles: Set<String> = ["id_rsa", "id_ed25519", "credentials", ".netrc", ".npmrc", ".pgpass"]
 private let fileTools: Set<String> = ["Read", "Edit", "MultiEdit", "Write", "NotebookEdit"]
 private let writingTools: Set<String> = ["Edit", "MultiEdit", "Write", "NotebookEdit"]
+// Codex просит шире песочницу отдельным инструментом — после него спрашивать будет нечего
+private let widensSandboxTools: Set<String> = ["request_permissions"]
 
 /** Почему вызов опасен; nil — обычный. */
 func approvalRisk(tool: String, input: [String: Any], projectDirectory: String?) -> String? {
@@ -28,21 +30,33 @@ func approvalRisk(tool: String, input: [String: Any], projectDirectory: String?)
         guard let command = input["command"] as? String else { return nil }
         return riskyCommands.first { command.range(of: $0.pattern, options: [.regularExpression, .caseInsensitive]) != nil }?.reason
     }
-    guard fileTools.contains(tool), let raw = (input["file_path"] ?? input["notebook_path"]) as? String else { return nil }
+    if widensSandboxTools.contains(tool) { return "расширяет права песочницы" }
     let base = projectDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    if tool == applyPatchTool, let patch = input["command"] as? String {
+        // Патч правит сразу несколько файлов: опасен, если опасна правка хоть одного
+        return applyPatchPaths(patch).lazy.compactMap { fileRisk($0, isWriting: true, base: base) }.first
+    }
+    guard fileTools.contains(tool), let raw = (input["file_path"] ?? input["notebook_path"]) as? String else { return nil }
+    return fileRisk(raw, isWriting: writingTools.contains(tool), base: base)
+}
+
+private func fileRisk(_ raw: String, isWriting: Bool, base: URL?) -> String? {
     // Ссылки раскрываются: ссылка в проекте на ~/.ssh — всё равно ~/.ssh
     let file = URL(fileURLWithPath: raw, relativeTo: base).standardizedFileURL.resolvingSymlinksInPath()
     let components = file.pathComponents.map { $0.lowercased() }
     let name = file.lastPathComponent.lowercased()
-    // Правкой своих настроек агент мог бы разрешить себе больше — такое всегда на виду
+    // Правкой своих настроек агент мог бы разрешить себе больше — такое всегда на виду. У Codex в .codex всё —
+    // настройки: config.toml, hooks.json, правила; читать их можно, кроме входа в аккаунт
     if components.contains(".claude") && name.hasPrefix("settings") { return "настройки разрешений Claude Code" }
-    if components.contains(where: secretFolders.contains) || secretFiles.contains(name) || name == ".env" || name.hasPrefix(".env.") {
+    if components.contains(".codex") && isWriting { return "настройки Codex" }
+    let isCodexLogin = components.contains(".codex") && name == "auth.json"
+    if components.contains(where: secretFolders.contains) || secretFiles.contains(name) || name == ".env" || name.hasPrefix(".env.") || isCodexLogin {
         return "секреты или ключи"
     }
     if components.dropFirst().first == "etc" || Array(components.dropFirst().prefix(2)) == ["private", "etc"] {
         return "системные настройки"
     }
-    if writingTools.contains(tool), let base {
+    if isWriting, let base {
         let root = base.standardizedFileURL.resolvingSymlinksInPath().path.lowercased()
         let path = file.path.lowercased()
         if !(path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")) { return "файл вне проекта" }

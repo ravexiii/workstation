@@ -54,10 +54,10 @@ final class ClaudeSettingsTests: XCTestCase {
         let file = try temporaryDirectory().appendingPathComponent("settings.json")
         try Data(#"{"model": "opus"}"#.utf8).write(to: file)
 
-        let backup = try updateClaudeSettings(at: file, now: Date(timeIntervalSince1970: 1_800_000_000)) {
+        let backup = try updateAgentSettings(at: file, now: Date(timeIntervalSince1970: 1_800_000_000)) {
             installingClaudeIntegration(into: $0, binary: binary, replaceStatusLine: false).settings
         }
-        let unchanged = try updateClaudeSettings(at: file) { $0 }
+        let unchanged = try updateAgentSettings(at: file) { $0 }
 
         XCTAssertEqual(backup?.lastPathComponent, "settings.json.bak-workstation-1800000000")
         XCTAssertEqual(try backup.map { try String(contentsOf: $0, encoding: .utf8) }, #"{"model": "opus"}"#)
@@ -73,7 +73,7 @@ final class ClaudeSettingsTests: XCTestCase {
         let file = try temporaryDirectory().appendingPathComponent("settings.json")
         try Data("{ // comment".utf8).write(to: file)
 
-        XCTAssertThrowsError(try updateClaudeSettings(at: file) { $0 }) { error in
+        XCTAssertThrowsError(try updateAgentSettings(at: file) { $0 }) { error in
             XCTAssertEqual(error as? ClaudeSettingsError, .invalidJson(file.path))
         }
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "{ // comment")
@@ -113,7 +113,7 @@ final class ClaudeSettingsTests: XCTestCase {
         try Data("{}".utf8).write(to: real)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
 
-        try updateClaudeSettings(at: link) { $0.merging(["model": "opus"]) { $1 } }
+        try updateAgentSettings(at: link) { $0.merging(["model": "opus"]) { $1 } }
 
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), real.path)
         XCTAssertTrue(try String(contentsOf: real, encoding: .utf8).contains("opus"))
@@ -125,6 +125,43 @@ final class ClaudeSettingsTests: XCTestCase {
 
     private func groups(_ settings: [String: Any], _ event: String) -> [[String: Any]] {
         ((settings["hooks"] as? [String: Any])?[event] as? [[String: Any]]) ?? []
+    }
+
+    func testAddsCodexHooksKeepingForeignOnesAndDescription() {
+        let settings: [String: Any] = ["description": "мои хуки", "hooks": ["PostToolUse": [foreignHook]]]
+
+        let installed = installingCodexIntegration(into: settings, binary: binary)
+
+        XCTAssertEqual(installed["description"] as? String, "мои хуки")
+        XCTAssertEqual(commands(installed, "PostToolUse"), ["~/bin/lint.sh", "\(program) codex-hook tool-done"])
+        XCTAssertEqual(commands(installed, "Interrupt"), ["\(program) codex-hook interrupted"])
+        XCTAssertEqual(matchers(installed, "SessionStart"), ["startup|resume|clear|fork"])
+        XCTAssertTrue(commands(installed, "Notification").isEmpty, "Notification у Codex нет")
+        // Пока хук ждёт остров, Codex показывает, чего он ждёт
+        let permission = groups(installed, "PermissionRequest").flatMap { ($0["hooks"] as? [[String: Any]]) ?? [] }
+        XCTAssertNotNil(permission.first?["statusMessage"] as? String)
+    }
+
+    func testCodexReinstallIsStableAndRemovalLeavesForeignHooks() {
+        let settings: [String: Any] = ["hooks": ["PostToolUse": [foreignHook]]]
+        let once = installingCodexIntegration(into: settings, binary: binary)
+        let twice = installingCodexIntegration(into: once, binary: binary)
+        let removed = removingCodexIntegration(from: twice, binary: binary)
+
+        // Доверие Codex привязано к тексту хука и его месту: повторная установка не должна их менять
+        XCTAssertEqual(NSDictionary(dictionary: twice), NSDictionary(dictionary: once))
+        XCTAssertTrue(hasCodexIntegration(once, binary: binary))
+        XCTAssertEqual(NSDictionary(dictionary: removed), NSDictionary(dictionary: settings))
+        XCTAssertFalse(hasCodexIntegration(removed, binary: binary))
+    }
+
+    func testClaudeAndCodexHooksDoNotRemoveEachOther() {
+        let both = installingCodexIntegration(
+            into: installingClaudeIntegration(into: [:], binary: binary, replaceStatusLine: false).settings, binary: binary
+        )
+
+        XCTAssertTrue(hasCodexIntegration(removingClaudeIntegration(from: both, binary: binary), binary: binary))
+        XCTAssertTrue(hasClaudeIntegration(removingCodexIntegration(from: both, binary: binary), binary: binary))
     }
 
     private func commands(_ settings: [String: Any], _ event: String) -> [String] {

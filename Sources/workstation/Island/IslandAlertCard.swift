@@ -37,9 +37,11 @@ struct IslandAlertCard: View {
     }
 
     private var title: String {
+        let activity = model.claude?.activity
         switch alert.kind {
-        case .permission: return "Claude ждёт разрешения"
-        case .finished: return "Claude закончил"
+        // Разрешения ждёт сессия в фокусе острова; закончить могла и другая — её агента помнит activity
+        case .permission: return "\((activity?.focus?.agent ?? .claude).displayName) ждёт разрешения"
+        case .finished: return "\((activity?.lastFinishedAgent ?? .claude).displayName) закончил"
         case .newMail: return model.lastNewMail?.sender ?? "Новое письмо"
         }
     }
@@ -49,7 +51,7 @@ struct IslandAlertCard: View {
         case .permission, .finished:
             guard let activity = model.claude?.activity else { return nil }
             let others = activity.otherSessions > 0 ? " · ещё сессий: \(activity.otherSessions)" : ""
-            return (activity.project ?? "сессия Claude Code") + others
+            return (activity.project ?? "сессия \(activity.agent == .claude ? "Claude Code" : "Codex")") + others
         case .newMail:
             return model.lastNewMail?.subject
         }

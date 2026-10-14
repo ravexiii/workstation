@@ -18,7 +18,10 @@ private let maxTargetLength = 40
 private let maxActionLength = 80
 private let maxToolNameLength = 100
 
-/** Где лежат файлы Claude Code и то, что пишут хуки WorkStation. */
+/**
+ * Где лежат файлы агента и то, что пишут хуки WorkStation: [claudeDirectory] — ~/.claude у Claude Code, ~/.codex у Codex;
+ * формат файлов сессий и снимков у обоих один.
+ */
 public struct ClaudeFiles: Sendable {
     public let claudeDirectory: URL
     private let integrationName: String
@@ -51,6 +54,7 @@ public struct ClaudeFiles: Sendable {
  *   диалог часто закрывают за секунду;
  * - attention — Notification: диалог разрешения висит дольше 6 с или MCP-сервер что-то спрашивает;
  * - waiting — SessionStart и Stop: ждёт человека;
+ * - interrupted — Interrupt у Codex: ход прервали — ждёт человека, но это не «закончил»;
  * - ended — SessionEnd: удаляет сессию.
  */
 public enum ClaudeHookEvent: String, CaseIterable, Sendable {
@@ -59,6 +63,7 @@ public enum ClaudeHookEvent: String, CaseIterable, Sendable {
     case permission
     case attention
     case waiting
+    case interrupted
     case ended
 }
 
@@ -155,6 +160,8 @@ private func sessionState(_ event: ClaudeHookEvent, payload: [String: Any], prev
         let wasBusy = ["working", "attention"].contains(previous["state"] as? String ?? "")
         let waiting: [String: Any] = ["state": event.rawValue, "at": at]
         return wasBusy ? waiting.merging(["finished": at]) { $1 } : waiting
+    case .interrupted:
+        return ["state": ClaudeHookEvent.waiting.rawValue, "at": at]
     case .ended:
         return nil
     }
@@ -203,7 +210,10 @@ func toolAction(_ payload: [String: Any]) -> String? {
     guard let tool = payload["tool_name"] as? String, !tool.isEmpty else { return nil }
     // mcp__server__tool — достаточно имени самого инструмента
     let name = tool.components(separatedBy: "__").last.flatMap { $0.isEmpty ? nil : $0 } ?? tool
-    let target = actionTarget(payload["tool_input"] as? [String: Any] ?? [:])
+    let input = payload["tool_input"] as? [String: Any] ?? [:]
+    // У apply_patch Codex в command — сам патч: показываем первый файл, а не начало патча
+    let patchFile = tool == applyPatchTool ? (input["command"] as? String).flatMap { applyPatchPaths($0).first } : nil
+    let target = patchFile.map { URL(fileURLWithPath: $0).lastPathComponent } ?? actionTarget(input)
     return String((target.map { "\(name) · \($0)" } ?? name).prefix(maxActionLength))
 }
 
@@ -245,18 +255,18 @@ private func percent(_ value: Any?) -> String? {
     return "\(percent)%"
 }
 
-private func sessionId(_ payload: [String: Any]) -> String? {
+func sessionId(_ payload: [String: Any]) -> String? {
     guard let raw = payload["session_id"] as? String else { return nil }
     let id = String(raw.unicodeScalars.filter(sessionIdCharacters.contains))
     return id.isEmpty ? nil : id
 }
 
-private func jsonObject(_ data: Data) -> [String: Any]? {
+func jsonObject(_ data: Data) -> [String: Any]? {
     (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 }
 
 /** Сессии, закрытые без SessionEnd (упал терминал), и брошенные временные файлы — старше [sessionExpiry]. */
-private func removeStaleFiles(in directory: URL, now: Date) {
+func removeStaleFiles(in directory: URL, now: Date) {
     let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
     for file in files {
         guard let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,

@@ -166,7 +166,7 @@ struct ClaudeCard {
         case .attention: (text, color) = ("Нужно разрешение", palette.bad)
         }
         let others = activity.otherSessions > 0 ? "ещё \(activity.otherSessions)" : nil
-        return ([text, activity.project, others].compactMap { $0 }.joined(separator: " · "), color)
+        return ([text, activity.place, others].compactMap { $0 }.joined(separator: " · "), color)
     }
 
     private func serviceText(_ service: ServiceStatus?) -> (String?, CGColor?) {

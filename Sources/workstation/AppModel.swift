@@ -41,6 +41,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var mailServer: String?
     @Published private(set) var profile = CompanyProfile.neutral
     @Published private(set) var isClaudeConnected = false
+    @Published private(set) var isCodexConnected = false
     @Published private(set) var islandSettings = IslandSettings.standard
     @Published private(set) var isBusy = false
     @Published var result: ActionResult?
@@ -119,6 +120,8 @@ final class AppModel: ObservableObject {
         if server != mailServer { mailServer = server }
         let connected = claudeSettings().map { hasClaudeIntegration($0, binary: paths.installedBinary) } ?? false
         if connected != isClaudeConnected { isClaudeConnected = connected }
+        let codexConnected = jsonSettings(paths.codexHooksFile).map { hasCodexIntegration($0, binary: paths.installedBinary) } ?? false
+        if codexConnected != isCodexConnected { isCodexConnected = codexConnected }
         let island = loadIslandSettings(paths: paths)
         if island != islandSettings { islandSettings = island }
     }
@@ -313,7 +316,7 @@ final class AppModel: ObservableObject {
     func connectClaude(replaceStatusLine: Bool) {
         do {
             var keptForeign = false
-            let backup = try updateClaudeSettings(at: paths.claudeSettingsFile) { settings in
+            let backup = try updateAgentSettings(at: paths.claudeSettingsFile) { settings in
                 let change = installingClaudeIntegration(into: settings, binary: paths.installedBinary, replaceStatusLine: replaceStatusLine)
                 keptForeign = change.keptForeignStatusLine
                 return change.settings
@@ -328,9 +331,35 @@ final class AppModel: ObservableObject {
 
     func disconnectClaude() {
         do {
-            try updateClaudeSettings(at: paths.claudeSettingsFile) { removingClaudeIntegration(from: $0, binary: paths.installedBinary) }
+            try updateAgentSettings(at: paths.claudeSettingsFile) { removingClaudeIntegration(from: $0, binary: paths.installedBinary) }
             reloadSettings()
             result = ActionResult(text: "Хуки Claude Code убраны.", isError: false)
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - Codex
+
+    var isCodexInstalled: Bool { FileManager.default.fileExists(atPath: paths.codexFiles.claudeDirectory.path) }
+
+    /** Хуки в ~/.codex/hooks.json — с бэкапом. Codex запустит их, только когда человек доверит им в /hooks. */
+    func connectCodex() {
+        do {
+            let backup = try updateAgentSettings(at: paths.codexHooksFile) { installingCodexIntegration(into: $0, binary: paths.installedBinary) }
+            reloadSettings()
+            let text = "Codex подключён. Откройте Codex, наберите /hooks и доверьте хукам WorkStation — до этого Codex их не запускает."
+            result = ActionResult(text: text + (backup.map { " Бэкап: \($0.lastPathComponent)" } ?? ""), isError: false)
+        } catch {
+            result = ActionResult(text: error.localizedDescription, isError: true)
+        }
+    }
+
+    func disconnectCodex() {
+        do {
+            try updateAgentSettings(at: paths.codexHooksFile) { removingCodexIntegration(from: $0, binary: paths.installedBinary) }
+            reloadSettings()
+            result = ActionResult(text: "Хуки Codex убраны.", isError: false)
         } catch {
             result = ActionResult(text: error.localizedDescription, isError: true)
         }
@@ -377,6 +406,10 @@ final class AppModel: ObservableObject {
     }
 
     private func claudeSettings() -> [String: Any]? {
-        (try? Data(contentsOf: paths.claudeSettingsFile)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        jsonSettings(paths.claudeSettingsFile)
+    }
+
+    private func jsonSettings(_ file: URL) -> [String: Any]? {
+        (try? Data(contentsOf: file)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
     }
 }

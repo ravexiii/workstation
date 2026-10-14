@@ -22,8 +22,8 @@ private let ringWidth: CGFloat = 2.2
 private let maxCounter = 99
 
 /**
- * Правое ушко тонкого острова. Пока Claude занят — «живое»: что с ним, таймер хода, что он делает, кольца лимита
- * 5 часов и контекста, письма. Иначе — только счётчики.
+ * Правое ушко тонкого острова. Пока Claude Code или Codex занят — «живое»: что с ним, таймер хода, что он делает,
+ * кольца лимита 5 часов его подписки и контекста сессии, письма. Иначе — только счётчики.
  */
 struct IslandEar: View {
     @ObservedObject var model: AppModel
@@ -33,7 +33,7 @@ struct IslandEar: View {
 
     var body: some View {
         if isLive, let focus = model.claude?.activity?.focus {
-            LiveEar(focus: focus, claude: model.claude, mail: unreadMail, isSingleLine: isSingleLine)
+            LiveEar(focus: focus, mail: unreadMail, isSingleLine: isSingleLine)
         } else {
             IslandCounters(claude: model.claude, status: model.status, scheme: model.theme.dark)
         }
@@ -47,7 +47,6 @@ struct IslandEar: View {
 
 private struct LiveEar: View {
     let focus: ClaudeFocus
-    let claude: ClaudeStatus?
     let mail: Int?
     let isSingleLine: Bool
 
@@ -73,7 +72,7 @@ private struct LiveEar: View {
                 }
                 .lineLimit(1)
             }
-            LimitRings(fiveHour: claude?.fiveHourLimit?.usedPercent, context: claude?.context?.usedPercent)
+            LimitRings(fiveHour: focus.fiveHourLimit?.usedPercent, context: focus.context?.usedPercent)
             if let mail {
                 HStack(spacing: 2) {
                     Image(systemName: "envelope.fill").font(.system(size: 8, weight: .semibold))
@@ -108,11 +107,14 @@ private struct LiveEar: View {
         }
     }
 
+    /** Claude — по умолчанию; Codex назван в начале строки, чтобы было видно, чей это ход. */
     private var detail: String {
+        let shown: String
         switch focus.state {
-        case .working, .attention: return focus.action ?? focus.project ?? "Claude Code"
-        case .waiting: return [focus.project, "ваш ход"].compactMap { $0 }.joined(separator: " · ")
+        case .working, .attention: shown = focus.action ?? focus.project ?? focus.agent.displayName
+        case .waiting: shown = [focus.project, "ваш ход"].compactMap { $0 }.joined(separator: " · ")
         }
+        return focus.agent == .claude || shown == focus.agent.displayName ? shown : "\(focus.agent.displayName) · \(shown)"
     }
 }
 
