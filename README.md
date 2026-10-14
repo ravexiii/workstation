@@ -76,21 +76,30 @@
 
 Нужен Mac с macOS 13 или новее — Apple Silicon или Intel. Права администратора не нужны.
 
-1. Скачайте `WorkStation-<версия>.zip` из [Releases](https://github.com/ravexiii/workstation/releases) в «Загрузки».
-2. Выполните в Терминале — команда распакует самый свежий архив и откроет установщик:
+Вставьте в Терминал — команда скачает последнюю версию из [Releases](https://github.com/ravexiii/workstation/releases)
+и откроет установщик:
 
-   ```sh
-   cd ~/Downloads && z=$(ls -t WorkStation-*.zip | head -1) && unzip -oq "$z" && xattr -cr "${z%.zip}/WorkStation.app" && open "${z%.zip}/WorkStation.app"
-   ```
+```sh
+cd /tmp && curl -fLO https://github.com/ravexiii/workstation/releases/latest/download/WorkStation.zip && rm -rf WorkStation && unzip -q WorkStation.zip && open WorkStation/WorkStation.app
+```
 
-3. В открывшемся окне — «Установить» (или «Обновить»). WorkStation встанет в `~/Applications` и будет запускаться
-   сам при входе в систему.
+В окне — «Установить» (или «Обновить»). WorkStation встанет в `~/Applications` и будет запускаться сам при входе в
+систему. Обновление — та же команда; настройки, токен и пароль остаются.
 
-Без Терминала: двойной щелчок по архиву, потом по `WorkStation.app`. Приложение не подписано Apple, поэтому macOS
-в первый раз не даст его открыть — зайдите в «Системные настройки → Конфиденциальность и безопасность», внизу
-«Всё равно открыть», и откройте снова.
+Почему Терминал, а не браузер: приложение не подписано Apple, и скачанное браузером macOS откроет только после
+«Системные настройки → Конфиденциальность и безопасность → Всё равно открыть». Скачанное командой такой пометки не
+получает — установщик просто откроется.
 
-Обновление — так же: новый архив, та же команда, «Обновить». Настройки, токен и пароль остаются.
+<details>
+<summary>Через браузер</summary>
+
+1. Скачайте `WorkStation.zip` со страницы [Releases](https://github.com/ravexiii/workstation/releases). Safari
+   распакует его сам, иначе — двойной щелчок. Прежнюю папку `WorkStation` в «Загрузках» сначала удалите, иначе новая
+   распакуется как «WorkStation 2».
+2. Откройте `WorkStation/WorkStation.app`. macOS не даст — «Системные настройки → Конфиденциальность и безопасность»,
+   внизу «Всё равно открыть», и откройте снова.
+
+</details>
 
 ## Первые шаги
 

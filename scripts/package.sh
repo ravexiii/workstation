@@ -1,16 +1,27 @@
 #!/bin/sh
-# Собирает WorkStation.app для коллег: универсальная программа (Apple Silicon и Intel), значок, README и SHA-256.
-# Подписи Apple нет — подпись ad-hoc; при первом запуске macOS попросит подтверждение (см. README).
+# Собирает WorkStation.app для коллег: универсальная программа (Apple Silicon и Intel), значок, руководство и SHA-256.
+# Подписи Apple нет — подпись ad-hoc; скачанное браузером macOS откроет только с подтверждением, скачанное curl — сразу
+# (см. README). Архив всегда WorkStation.zip с папкой WorkStation: ссылка на последний релиз и команда установки
+# не меняются от версии к версии; версии лежат в dist/<версия>.
 set -eu
 cd "$(dirname "$0")/.."
 
-swift build -c release --arch arm64 --arch x86_64
-binary=.build/apple/Products/Release/workstation
+# По архитектуре и склейка lipo: сборка сразу под две (--arch) требует Xcode, а так хватает Command Line Tools.
+# У каждой архитектуры своя папка сборки: в общей SwiftPM путается на повторной сборке
+set --
+for arch in arm64 x86_64; do
+  flags="-c release --triple $arch-apple-macosx13.0 --scratch-path .build/$arch"
+  swift build $flags
+  set -- "$@" "$(swift build $flags --show-bin-path)/workstation"
+done
+mkdir -p .build/universal
+binary=.build/universal/workstation
+lipo -create -output "$binary" "$@"
 version=$("$binary" --version)
-name="WorkStation-$version"
-app="dist/$name/WorkStation.app"
+out="dist/$version"
+app="$out/WorkStation/WorkStation.app"
 
-rm -rf "dist/$name" "dist/$name.zip" "dist/$name.zip.sha256"
+rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/workstation"
 "$binary" render-icon "$app/Contents/Resources/AppIcon.icns"
@@ -35,8 +46,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 codesign --force --sign - --identifier local.workstation "$app"
 # Главная репозитория — с картинками из docs/images; в архив — текстовое руководство
-cp docs/GUIDE.md "dist/$name/README.md"
-(cd "dist/$name" && find WorkStation.app -type f | sort | xargs shasum -a 256 > SHA256SUMS)
-(cd dist && ditto -c -k --keepParent "$name" "$name.zip" && shasum -a 256 "$name.zip" > "$name.zip.sha256")
-echo "dist/$name.zip"
-cat "dist/$name.zip.sha256"
+cp docs/GUIDE.md "$out/WorkStation/README.md"
+(cd "$out/WorkStation" && find WorkStation.app -type f | sort | xargs shasum -a 256 > SHA256SUMS)
+(cd "$out" && ditto -c -k --keepParent WorkStation WorkStation.zip && shasum -a 256 WorkStation.zip > WorkStation.zip.sha256)
+echo "$out/WorkStation.zip"
+cat "$out/WorkStation.zip.sha256"
