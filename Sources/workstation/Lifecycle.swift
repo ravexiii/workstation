@@ -59,6 +59,7 @@ enum Lifecycle {
             }
         } else {
             resaveSecrets(paths: paths)
+            connectXcodeAgents(paths: paths, log: log)
         }
 
         log("Включаю автозапуск…")
@@ -82,6 +83,18 @@ enum Lifecycle {
                 try? KeychainTokenStore.mailPasswords.save(password, account: account)
             }
         }
+    }
+
+    /**
+     * Хуки, уже подключённые для терминала, — ещё и агентам Xcode: до 2.2.1 туда не ставились, и остров не видел
+     * Claude и Codex, запущенных в Xcode. Не вышло — не беда для установки, только запись в журнал.
+     */
+    private static func connectXcodeAgents(paths: AppPaths, log: (String) -> Void) {
+        let binary = paths.installedBinary
+        let hasClaude = readAgentSettings(paths.claudeSettingsFile).map { hasClaudeIntegration($0, binary: binary) } ?? false
+        let hasCodex = readAgentSettings(paths.codexHooksFile).map { hasCodexIntegration($0, binary: binary) } ?? false
+        if hasClaude, case .failed(let message) = connectXcodeClaude(paths: paths) { log("Claude в Xcode не подключён: \(message)") }
+        if hasCodex, case .failed(let message) = connectXcodeCodex(paths: paths) { log("Codex в Xcode не подключён: \(message)") }
     }
 
     /**
@@ -114,6 +127,7 @@ enum Lifecycle {
             change = result
             return result.settings
         }
+        if case .failed(let message) = connectXcodeClaude(paths: paths) { log("Claude в Xcode не подключён: \(message)") }
         return change
     }
 
@@ -132,6 +146,16 @@ enum Lifecycle {
             try updateAgentSettings(at: paths.codexHooksFile) { removingCodexIntegration(from: $0, binary: paths.installedBinary) }
         } catch {
             problems.append("хуки Codex: \(error.localizedDescription)")
+        }
+        do {
+            try disconnectXcodeClaude(paths: paths)
+        } catch {
+            problems.append("хуки Claude в Xcode: \(error.localizedDescription)")
+        }
+        do {
+            try disconnectXcodeCodex(paths: paths)
+        } catch {
+            problems.append("хуки Codex в Xcode: \(error.localizedDescription)")
         }
         if let board = try? loadBoardSettings(paths: paths) {
             do {
@@ -177,10 +201,8 @@ enum Lifecycle {
     static func status(paths: AppPaths) {
         let board = try? loadBoardSettings(paths: paths)
         let mail = (try? loadMailSettings(paths: paths)) ?? nil
-        let settings = (try? Data(contentsOf: paths.claudeSettingsFile))
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        let codexHooks = (try? Data(contentsOf: paths.codexHooksFile))
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let settings = readAgentSettings(paths.claudeSettingsFile)
+        let codexHooks = readAgentSettings(paths.codexHooksFile)
         let profile = loadCompanyProfile(paths: paths)
         print("""
             \(paths.product.displayName) \(appVersion)
@@ -193,6 +215,7 @@ enum Lifecycle {
               На LCD:      \(isBoardHidden(paths: paths) ? "заставка, доска скрыта" : "доска")
               Claude Code: \(settings.map { hasClaudeIntegration($0, binary: paths.installedBinary) } == true ? "подключён" : "не подключён")
               Codex:       \(codexHooks.map { hasCodexIntegration($0, binary: paths.installedBinary) } == true ? "подключён" : "не подключён")
+              В Xcode:     \(xcodeAgentsSummary(paths: paths) ?? "агентов нет")
             """)
         let tail = logTail(paths.logFile)
         guard !tail.isEmpty else { return }

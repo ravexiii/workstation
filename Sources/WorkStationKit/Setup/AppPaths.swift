@@ -63,6 +63,15 @@ public struct AppPaths: Sendable {
         ClaudeFiles(claudeDirectory: home.appendingPathComponent(".codex"), integrationName: product.directoryName)
     }
     public var codexHooksFile: URL { home.appendingPathComponent(".codex/hooks.json") }
+    /**
+     * Настройки агентов Xcode: Claude и Codex, запущенные в Xcode, берут их только отсюда (Xcode подставляет
+     * CLAUDE_CONFIG_DIR и CODEX_HOME), а ~/.claude и ~/.codex не видят. Папки создаёт сам Xcode.
+     */
+    public var xcodeAgentsDirectory: URL { home.appendingPathComponent("Library/Developer/Xcode/CodingAssistant") }
+    public var xcodeClaudeConfigDirectory: URL { xcodeAgentsDirectory.appendingPathComponent("ClaudeAgentConfig") }
+    public var xcodeClaudeSettingsFile: URL { xcodeClaudeConfigDirectory.appendingPathComponent("settings.json") }
+    public var xcodeCodexDirectory: URL { xcodeAgentsDirectory.appendingPathComponent("codex") }
+    public var xcodeCodexHooksFile: URL { xcodeCodexDirectory.appendingPathComponent("hooks.json") }
 }
 
 /** Читает config.json; нет файла — доска ещё не выбрана. */

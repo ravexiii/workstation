@@ -11,15 +11,20 @@ private let maxModelNameLength = 60
 /**
  * Хук `workstation codex-hook <событие>`: события Codex ложатся в те же файлы сессий, что у Claude Code, в папке
  * ~/.codex/<WorkStation>. Заодно из хвоста транскрипта берутся лимиты подписки и контекст — statusLine у Codex нет.
+ * [codexHome] — CODEX_HOME, с которым Codex запустил хук: у Codex в Xcode транскрипты лежат в его папке.
  * Ошибки глотает: хук не должен мешать работе Codex.
  */
-public func recordCodexHook(_ event: ClaudeHookEvent, input: Data, files: ClaudeFiles, now: Date = Date()) {
+public func recordCodexHook(
+    _ event: ClaudeHookEvent, input: Data, files: ClaudeFiles,
+    codexHome: String? = ProcessInfo.processInfo.environment["CODEX_HOME"], now: Date = Date()
+) {
     guard let payload = jsonObject(input) else { return }
     let normalized = codexHookPayload(payload)
     guard JSONSerialization.isValidJSONObject(normalized), let data = try? JSONSerialization.data(withJSONObject: normalized) else { return }
     recordClaudeHook(event, input: data, files: files, projectDirectory: nil, now: now)
     guard event != .permission, event != .ended else { return }
-    recordCodexUsage(payload, files: files, now: now)
+    let roots = [files.claudeDirectory] + (codexHome.flatMap(nonBlank).map { [URL(fileURLWithPath: $0, isDirectory: true)] } ?? [])
+    recordCodexUsage(payload, files: files, transcriptRoots: roots, now: now)
 }
 
 /**
@@ -47,9 +52,9 @@ func codexHookPayload(_ payload: [String: Any]) -> [String: Any] {
 // MARK: - Лимиты и контекст из транскрипта
 
 /** Снимок как у statusLine Claude Code — его читает тот же StatusLineSnapshot. */
-private func recordCodexUsage(_ payload: [String: Any], files: ClaudeFiles, now: Date) {
+private func recordCodexUsage(_ payload: [String: Any], files: ClaudeFiles, transcriptRoots: [URL], now: Date) {
     guard let id = sessionId(payload), let path = payload["transcript_path"] as? String,
-          let transcript = codexTranscript(path, files: files),
+          let transcript = codexTranscript(path, roots: transcriptRoots),
           let snapshot = codexUsageSnapshot(transcriptTail: transcript, model: payload["model"] as? String, now: now),
           (try? files.preparePrivateDirectory(files.statusLineDirectory)) != nil,
           // Бесконечность JSONSerialization не пишет, а роняет процесс — хук падать не должен
@@ -60,11 +65,14 @@ private func recordCodexUsage(_ payload: [String: Any], files: ClaudeFiles, now:
     try? writePrivateFile(data, to: files.statusLineDirectory.appendingPathComponent("\(id).json"))
 }
 
-/** Хвост транскрипта: только .jsonl внутри папки Codex, обычный файл, не больше transcriptTailBytes с конца. */
-private func codexTranscript(_ path: String, files: ClaudeFiles) -> Data? {
-    let root = files.claudeDirectory.standardizedFileURL.resolvingSymlinksInPath().path
+/** Хвост транскрипта: только .jsonl внутри папки Codex ([roots]), обычный файл, не больше transcriptTailBytes с конца. */
+private func codexTranscript(_ path: String, roots: [URL]) -> Data? {
     let file = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
-    guard file.pathExtension == "jsonl", file.path.hasPrefix(root.hasSuffix("/") ? root : root + "/") else { return nil }
+    let isInside = roots.contains { root in
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
+        return file.path.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
+    }
+    guard file.pathExtension == "jsonl", isInside else { return nil }
     let descriptor = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard descriptor >= 0 else { return nil }
     let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)

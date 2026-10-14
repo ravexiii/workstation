@@ -118,9 +118,9 @@ final class AppModel: ObservableObject {
         if loaded != profile { profile = loaded }
         let server = (mailSettings?.serverUrl ?? loaded.mail.serverUrl)?.absoluteString
         if server != mailServer { mailServer = server }
-        let connected = claudeSettings().map { hasClaudeIntegration($0, binary: paths.installedBinary) } ?? false
+        let connected = isClaudeIntegrationConnected(paths: paths)
         if connected != isClaudeConnected { isClaudeConnected = connected }
-        let codexConnected = jsonSettings(paths.codexHooksFile).map { hasCodexIntegration($0, binary: paths.installedBinary) } ?? false
+        let codexConnected = isCodexIntegrationConnected(paths: paths)
         if codexConnected != isCodexConnected { isCodexConnected = codexConnected }
         let island = loadIslandSettings(paths: paths)
         if island != islandSettings { islandSettings = island }
@@ -310,59 +310,86 @@ final class AppModel: ObservableObject {
 
     // MARK: - Claude Code
 
-    var isClaudeInstalled: Bool { FileManager.default.fileExists(atPath: paths.claudeFiles.claudeDirectory.path) }
+    /** Claude Code в терминале (~/.claude) или Claude в Xcode. */
+    var isClaudeInstalled: Bool { isTerminalClaudeInstalled || hasXcodeClaude(paths: paths) }
 
-    /** Хуки и statusLine в ~/.claude/settings.json — с бэкапом; свой statusLine человека остаётся, если не просят заменить. */
+    private var isTerminalClaudeInstalled: Bool { FileManager.default.fileExists(atPath: paths.claudeFiles.claudeDirectory.path) }
+
+    /**
+     * Хуки и statusLine в ~/.claude/settings.json и хуки в настройки Claude в Xcode — с бэкапом; свой statusLine
+     * человека остаётся, если не просят заменить. Каждое место — само по себе: ошибка в одном не мешает другому.
+     */
     func connectClaude(replaceStatusLine: Bool) {
-        do {
-            var keptForeign = false
-            let backup = try updateAgentSettings(at: paths.claudeSettingsFile) { settings in
-                let change = installingClaudeIntegration(into: settings, binary: paths.installedBinary, replaceStatusLine: replaceStatusLine)
-                keptForeign = change.keptForeignStatusLine
-                return change.settings
+        var report = ConnectionReport()
+        if isTerminalClaudeInstalled {
+            report.run(failure: "Claude Code в терминале не подключён") {
+                var keptForeign = false
+                let backup = try updateAgentSettings(at: paths.claudeSettingsFile) { settings in
+                    let change = installingClaudeIntegration(into: settings, binary: paths.installedBinary, replaceStatusLine: replaceStatusLine)
+                    keptForeign = change.keptForeignStatusLine
+                    return change.settings
+                }
+                let note = keptForeign ? "Ваш statusLine оставлен — без него на карточке не будет лимитов и контекста." : nil
+                return ["Claude Code подключён.", note, backup.map { "Бэкап: \($0.lastPathComponent)" }]
             }
-            reloadSettings()
-            let note = keptForeign ? " Ваш statusLine оставлен — без него на карточке не будет лимитов и контекста." : ""
-            result = ActionResult(text: "Claude Code подключён." + note + (backup.map { " Бэкап: \($0.lastPathComponent)" } ?? ""), isError: false)
-        } catch {
-            result = ActionResult(text: error.localizedDescription, isError: true)
         }
+        report.add(connectXcodeClaude(paths: paths), connected: "Claude в Xcode подключён.", failure: "Claude в Xcode не подключён")
+        reloadSettings()
+        result = report.connectionResult
     }
 
     func disconnectClaude() {
-        do {
+        var report = ConnectionReport()
+        report.run(failure: "Из ~/.claude хуки не убраны") {
             try updateAgentSettings(at: paths.claudeSettingsFile) { removingClaudeIntegration(from: $0, binary: paths.installedBinary) }
-            reloadSettings()
-            result = ActionResult(text: "Хуки Claude Code убраны.", isError: false)
-        } catch {
-            result = ActionResult(text: error.localizedDescription, isError: true)
+            return []
         }
+        report.run(failure: "Из Claude в Xcode хуки не убраны") {
+            try disconnectXcodeClaude(paths: paths)
+            return []
+        }
+        reloadSettings()
+        result = report.removalResult("Хуки Claude Code убраны.")
     }
 
     // MARK: - Codex
 
-    var isCodexInstalled: Bool { FileManager.default.fileExists(atPath: paths.codexFiles.claudeDirectory.path) }
+    /** Codex в терминале (~/.codex) или Codex в Xcode. */
+    var isCodexInstalled: Bool { isTerminalCodexInstalled || hasXcodeCodex(paths: paths) }
 
-    /** Хуки в ~/.codex/hooks.json — с бэкапом. Codex запустит их, только когда человек доверит им в /hooks. */
+    private var isTerminalCodexInstalled: Bool { FileManager.default.fileExists(atPath: paths.codexFiles.claudeDirectory.path) }
+
+    /** Хуки в ~/.codex/hooks.json и в hooks.json Codex в Xcode — с бэкапом. Codex запустит их, только когда им доверят в /hooks. */
     func connectCodex() {
-        do {
-            let backup = try updateAgentSettings(at: paths.codexHooksFile) { installingCodexIntegration(into: $0, binary: paths.installedBinary) }
-            reloadSettings()
-            let text = "Codex подключён. Откройте Codex, наберите /hooks и доверьте хукам WorkStation — до этого Codex их не запускает."
-            result = ActionResult(text: text + (backup.map { " Бэкап: \($0.lastPathComponent)" } ?? ""), isError: false)
-        } catch {
-            result = ActionResult(text: error.localizedDescription, isError: true)
+        var report = ConnectionReport()
+        if isTerminalCodexInstalled {
+            report.run(failure: "Codex в терминале не подключён") {
+                let backup = try updateAgentSettings(at: paths.codexHooksFile) { installingCodexIntegration(into: $0, binary: paths.installedBinary) }
+                return [
+                    "Codex подключён. Откройте Codex, наберите /hooks и доверьте хукам WorkStation — до этого Codex их не запускает.",
+                    backup.map { "Бэкап: \($0.lastPathComponent)" },
+                ]
+            }
         }
+        // Своего /hooks у Xcode нет — доверяют в терминальном Codex с той же папкой
+        let trust = "Codex в Xcode подключён — доверить хукам: в Терминале \(xcodeCodexTrustCommand(paths: paths)), затем /hooks."
+        report.add(connectXcodeCodex(paths: paths), connected: trust, failure: "Codex в Xcode не подключён")
+        reloadSettings()
+        result = report.connectionResult
     }
 
     func disconnectCodex() {
-        do {
+        var report = ConnectionReport()
+        report.run(failure: "Из ~/.codex хуки не убраны") {
             try updateAgentSettings(at: paths.codexHooksFile) { removingCodexIntegration(from: $0, binary: paths.installedBinary) }
-            reloadSettings()
-            result = ActionResult(text: "Хуки Codex убраны.", isError: false)
-        } catch {
-            result = ActionResult(text: error.localizedDescription, isError: true)
+            return []
         }
+        report.run(failure: "Из Codex в Xcode хуки не убраны") {
+            try disconnectXcodeCodex(paths: paths)
+            return []
+        }
+        reloadSettings()
+        result = report.removalResult("Хуки Codex убраны.")
     }
 
     // MARK: - Остров у выреза
@@ -404,12 +431,43 @@ final class AppModel: ObservableObject {
     private func currentMailSettings() -> MailSettings? {
         (try? loadMailSettings(paths: paths)) ?? nil
     }
+}
 
-    private func claudeSettings() -> [String: Any]? {
-        jsonSettings(paths.claudeSettingsFile)
+/** Итог подключения в несколько мест (терминал, Xcode): что вышло, что нет. Ошибка — только если не вышло нигде. */
+private struct ConnectionReport {
+    private var lines: [String] = []
+    private var isAnyDone = false
+    private var hasFailure = false
+
+    /** [action] — строки для итога; бросил — «[failure]: причина». */
+    mutating func run(failure: String, _ action: () throws -> [String?]) {
+        do {
+            lines += try action().compactMap { $0 }
+            isAnyDone = true
+        } catch {
+            lines.append("\(failure): \(error.localizedDescription)")
+            hasFailure = true
+        }
     }
 
-    private func jsonSettings(_ file: URL) -> [String: Any]? {
-        (try? Data(contentsOf: file)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+    mutating func add(_ xcode: XcodeHooksResult, connected: String, failure: String) {
+        switch xcode {
+        case .connected:
+            lines.append(connected)
+            isAnyDone = true
+        case .failed(let message):
+            lines.append("\(failure): \(message)")
+            hasFailure = true
+        case .noAgent:
+            break
+        }
+    }
+
+    var connectionResult: ActionResult {
+        ActionResult(text: lines.isEmpty ? "Подключать некуда." : lines.joined(separator: " "), isError: !isAnyDone)
+    }
+
+    func removalResult(_ success: String) -> ActionResult {
+        hasFailure ? ActionResult(text: lines.joined(separator: " "), isError: true) : ActionResult(text: success, isError: false)
     }
 }

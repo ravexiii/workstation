@@ -50,11 +50,11 @@ struct ClaudeScreen: View {
                     CardHeader(title: "Подключение", systemImage: "link") {
                         MChip(text: model.isClaudeConnected ? "подключено" : "не подключено", isSelected: model.isClaudeConnected)
                     }
-                    Text("Хуки и statusLine в ~/.claude/settings.json сообщают, что делает Claude Code. Рядом сохраняется бэкап прежних настроек.")
+                    Text("Хуки и statusLine в ~/.claude/settings.json сообщают, что делает Claude Code. Claude в Xcode берёт настройки из своей папки — хуки ставятся и туда. Рядом сохраняется бэкап прежних настроек.")
                         .font(M3Font.bodyMedium)
                         .foregroundStyle(Color(m3.onSurfaceVariant))
                     if !model.isClaudeInstalled {
-                        Text("Claude Code на этом Mac не найден (нет ~/.claude).").font(M3Font.bodyMedium).foregroundStyle(Color(m3.error))
+                        Text("Claude Code на этом Mac не найден (нет ~/.claude и Claude в Xcode).").font(M3Font.bodyMedium).foregroundStyle(Color(m3.error))
                     }
                     HStack {
                         Button(model.isClaudeConnected ? "Подключить заново…" : "Подключить…") { isConfirmingConnect = true }
@@ -72,12 +72,12 @@ struct ClaudeScreen: View {
             Button("Подключить") { model.connectClaude(replaceStatusLine: false) }
             Button("Подключить и заменить мой statusLine") { model.connectClaude(replaceStatusLine: true) }
         } message: {
-            Text("В ~/.claude/settings.json добавятся хуки; бэкап — рядом. Свой statusLine можно оставить — тогда на карточке не будет лимитов и контекста.")
+            Text("В ~/.claude/settings.json (и в настройки Claude в Xcode, если он есть) добавятся хуки; бэкап — рядом. Свой statusLine можно оставить — тогда на карточке не будет лимитов и контекста.")
         }
         .confirmationDialog("Отключить Claude Code?", isPresented: $isConfirmingDisconnect) {
             Button("Отключить", role: .destructive, action: model.disconnectClaude)
         } message: {
-            Text("Хуки уберутся из ~/.claude/settings.json, бэкап сохранится рядом.")
+            Text("Хуки уберутся из ~/.claude/settings.json и из настроек Claude в Xcode, бэкап сохранится рядом.")
         }
     }
 
@@ -164,11 +164,12 @@ private struct CodexConnectionCard: View {
                 CardHeader(title: "Codex", systemImage: "terminal") {
                     MChip(text: model.isCodexConnected ? "подключено" : "не подключено", isSelected: model.isCodexConnected)
                 }
-                Text("Хуки в ~/.codex/hooks.json сообщают острову, что делает Codex, его лимиты и запросы разрешений. Codex запускает новые хуки только после проверки: в Codex наберите /hooks и доверьте хукам WorkStation.")
+                // Два «~» в строке SwiftUI принял бы за зачёркивание — путь показываем как есть
+                Text(verbatim: "Хуки в ~/.codex/hooks.json (и в Codex в Xcode, если он есть) сообщают острову, что делает Codex, его лимиты и запросы разрешений. Codex запускает новые хуки только после проверки: в Codex наберите /hooks и доверьте хукам WorkStation. Для Codex в Xcode — в Терминале запустите codex с CODEX_HOME=~/Library/Developer/Xcode/CodingAssistant/codex и там /hooks.")
                     .font(M3Font.bodyMedium)
                     .foregroundStyle(Color(m3.onSurfaceVariant))
                 if !model.isCodexInstalled {
-                    Text("Codex на этом Mac не найден (нет ~/.codex).").font(M3Font.bodyMedium).foregroundStyle(Color(m3.error))
+                    Text("Codex на этом Mac не найден (нет ~/.codex и Codex в Xcode).").font(M3Font.bodyMedium).foregroundStyle(Color(m3.error))
                 }
                 HStack {
                     Button(model.isCodexConnected ? "Подключить заново…" : "Подключить…") { isConfirmingConnect = true }
@@ -183,12 +184,12 @@ private struct CodexConnectionCard: View {
         .confirmationDialog("Подключить Codex?", isPresented: $isConfirmingConnect) {
             Button("Подключить", action: model.connectCodex)
         } message: {
-            Text("В ~/.codex/hooks.json добавятся хуки; бэкап — рядом. Потом в Codex: /hooks → доверить хукам WorkStation.")
+            Text("В ~/.codex/hooks.json (и в Codex в Xcode, если он есть) добавятся хуки; бэкап — рядом. Потом в Codex: /hooks → доверить хукам WorkStation.")
         }
         .confirmationDialog("Отключить Codex?", isPresented: $isConfirmingDisconnect) {
             Button("Отключить", role: .destructive, action: model.disconnectCodex)
         } message: {
-            Text("Хуки уберутся из ~/.codex/hooks.json, бэкап сохранится рядом.")
+            Text("Хуки уберутся из ~/.codex/hooks.json и из Codex в Xcode, бэкап сохранится рядом.")
         }
     }
 }

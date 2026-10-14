@@ -6,22 +6,60 @@ private let maxHookInputBytes = 32 * 1024 * 1024
 
 /** Подключение Codex и хук, который Codex вызывает. */
 enum CodexCommands {
+    /**
+     * Хуки — в ~/.codex и в hooks.json Codex в Xcode (в ~/.codex он не смотрит). Каждое место — само по себе:
+     * не вышло в одном — второе всё равно подключается, а ошибка — в конце.
+     */
     static func setup(arguments: [String], paths: AppPaths) throws {
         if arguments.contains("--remove") {
-            let backup = try updateAgentSettings(at: paths.codexHooksFile) {
-                removingCodexIntegration(from: $0, binary: paths.installedBinary)
-            }
-            print(backup == nil ? "Хуков WorkStation в настройках Codex нет." : "Хуки WorkStation убраны из \(paths.display(paths.codexHooksFile)).")
-            backup.map { print("Бэкап прежних настроек: \(paths.display($0))") }
+            try remove(paths: paths)
             return
         }
         guard FileManager.default.isExecutableFile(atPath: paths.installedBinary.path) else {
             throw LifecycleError.notInApp
         }
-        guard FileManager.default.fileExists(atPath: paths.codexFiles.claudeDirectory.path) else {
-            print("Codex не найден (нет \(paths.display(paths.codexFiles.claudeDirectory))) — установите его и запустите workstation codex-setup снова.")
+        let hasTerminalCodex = FileManager.default.fileExists(atPath: paths.codexFiles.claudeDirectory.path)
+        guard hasTerminalCodex || hasXcodeCodex(paths: paths) else {
+            print("Codex не найден (нет \(paths.display(paths.codexFiles.claudeDirectory)) и нет Codex в Xcode) — установите его и запустите workstation codex-setup снова.")
             return
         }
+        var failure: Error?
+        if hasTerminalCodex {
+            do { try connectTerminal(paths: paths) } catch { failure = error }
+        }
+        switch connectXcodeCodex(paths: paths) {
+        case .connected:
+            // Своего /hooks у Xcode нет — доверяют в терминальном Codex с той же папкой
+            print("""
+                Codex в Xcode: хуки в \(paths.display(paths.xcodeCodexHooksFile)). Доверить им — один раз в Терминале:
+                \(xcodeCodexTrustCommand(paths: paths)), затем /hooks.
+                """)
+        case .failed(let message): print("Codex в Xcode не подключён: \(message)")
+        case .noAgent: break
+        }
+        if let failure { throw failure }
+    }
+
+    private static func remove(paths: AppPaths) throws {
+        var failure: Error?
+        var backups: [URL] = []
+        let steps: [() throws -> URL?] = [
+            { try updateAgentSettings(at: paths.codexHooksFile) { removingCodexIntegration(from: $0, binary: paths.installedBinary) } },
+            { try disconnectXcodeCodex(paths: paths) },
+        ]
+        for step in steps {
+            do { try step().map { backups.append($0) } } catch { failure = failure ?? error }
+        }
+        if !backups.isEmpty {
+            print("Хуки WorkStation убраны из настроек Codex.")
+        } else if failure == nil {
+            print("Хуков WorkStation в настройках Codex нет.")
+        }
+        backups.forEach { print("Бэкап прежних настроек: \(paths.display($0))") }
+        if let failure { throw failure }
+    }
+
+    private static func connectTerminal(paths: AppPaths) throws {
         let backup = try updateAgentSettings(at: paths.codexHooksFile) {
             installingCodexIntegration(into: $0, binary: paths.installedBinary)
         }

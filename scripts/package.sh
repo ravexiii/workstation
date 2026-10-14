@@ -34,7 +34,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 codesign --force --sign - --identifier local.workstation "$app"
-cp README.md "dist/$name/README.md"
+# Главная репозитория — с картинками из docs/images; в архив — текстовое руководство
+cp docs/GUIDE.md "dist/$name/README.md"
 (cd "dist/$name" && find WorkStation.app -type f | sort | xargs shasum -a 256 > SHA256SUMS)
 (cd dist && ditto -c -k --keepParent "$name" "$name.zip" && shasum -a 256 "$name.zip" > "$name.zip.sha256")
 echo "dist/$name.zip"

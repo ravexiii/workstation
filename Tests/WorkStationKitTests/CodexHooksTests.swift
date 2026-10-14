@@ -82,6 +82,21 @@ final class CodexHooksTests: XCTestCase {
         XCTAssertEqual(readStatusLineSnapshots(in: files.statusLineDirectory).count, 0)
     }
 
+    func testReadsTranscriptFromCodexHomeOfXcode() throws {
+        // Codex в Xcode пишет транскрипты в свою папку и запускает хук с CODEX_HOME на неё
+        let xcodeCodex = try temporaryDirectory()
+        let transcript = xcodeCodex.appendingPathComponent("sessions/rollout-c-1.jsonl")
+        try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(tokenCount(contextUsed: 50_000, fiveHour: 44, week: 9).utf8).write(to: transcript)
+        let input = #"{"session_id": "c-1", "transcript_path": "\#(transcript.path)", "tool_name": "Bash", "tool_input": {"command": "ls"}}"#
+
+        hook(.toolDone, input)
+        XCTAssertEqual(readStatusLineSnapshots(in: files.statusLineDirectory).count, 0, "без CODEX_HOME — чужая папка")
+
+        hook(.toolDone, input, codexHome: xcodeCodex.path)
+        XCTAssertEqual(readStatusLineSnapshots(in: files.statusLineDirectory).first?.snapshot.fiveHourLimit(now: now)?.usedPercent, 44)
+    }
+
     func testOnlyFiveHourAndWeeklyWindowsBecomeLimits() {
         let line = #"{"type": "event_msg", "payload": {"type": "token_count", "info": null, "rate_limits": {"primary": {"used_percent": 7, "window_minutes": 60, "resets_at": 1}, "secondary": {"used_percent": 12, "window_minutes": 300, "resets_in_seconds": 600}}}}"#
 
@@ -125,8 +140,8 @@ final class CodexHooksTests: XCTestCase {
         XCTAssertEqual(status.fiveHourLimit?.usedPercent, 64)
     }
 
-    private func hook(_ event: ClaudeHookEvent, _ input: String) {
-        recordCodexHook(event, input: Data(input.utf8), files: files, now: now)
+    private func hook(_ event: ClaudeHookEvent, _ input: String, codexHome: String? = nil) {
+        recordCodexHook(event, input: Data(input.utf8), files: files, codexHome: codexHome, now: now)
     }
 
     private func session() throws -> [String: Any] {

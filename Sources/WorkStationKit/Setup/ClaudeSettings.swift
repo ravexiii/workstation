@@ -62,12 +62,15 @@ public struct ClaudeSettingsChange {
 /**
  * Добавляет хуки и statusLine WorkStation в настройки Claude Code, остальное не трогает.
  * Свои прежние хуки заменяются, так что повторный запуск ничего не дублирует.
+ * [includesStatusLine] = false — только хуки: Claude в Xcode statusLine не показывает.
  */
-public func installingClaudeIntegration(into settings: [String: Any], binary: URL, replaceStatusLine: Bool) -> ClaudeSettingsChange {
+public func installingClaudeIntegration(
+    into settings: [String: Any], binary: URL, replaceStatusLine: Bool, includesStatusLine: Bool = true
+) -> ClaudeSettingsChange {
     let cleaned = removingClaudeIntegration(from: settings, binary: binary)
     let hooks = addingHooks(hookSpecs, command: hookCommand, to: cleaned["hooks"] as? [String: Any] ?? [:], binary: binary)
-    let keepsForeignStatusLine = cleaned["statusLine"] != nil && !replaceStatusLine
-    let statusLine: [String: Any] = keepsForeignStatusLine ? [:]
+    let keepsForeignStatusLine = includesStatusLine && cleaned["statusLine"] != nil && !replaceStatusLine
+    let statusLine: [String: Any] = keepsForeignStatusLine || !includesStatusLine ? [:]
         : ["statusLine": ["type": "command", "command": hookCommandLine(binary: binary, statusLineCommand)]]
     return ClaudeSettingsChange(
         settings: cleaned.merging(["hooks": hooks]) { $1 }.merging(statusLine) { $1 },
@@ -126,6 +129,11 @@ private func removingHooks(from settings: [String: Any], where isOwn: (Any?) -> 
     return keptHooks.isEmpty && !hooks.isEmpty
         ? settings.filter { $0.key != "hooks" }
         : settings.merging(["hooks": keptHooks]) { $1 }
+}
+
+/** JSON-объект настроек агента из [file]; нет файла или там не объект — nil. */
+public func readAgentSettings(_ file: URL) -> [String: Any]? {
+    (try? Data(contentsOf: file)).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
 }
 
 // В бэкапах — копии всех настроек Claude Code, иногда с ключами: хранить больше нескольких незачем

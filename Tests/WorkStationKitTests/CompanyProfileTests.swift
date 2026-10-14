@@ -109,9 +109,9 @@ final class NoCompanyLiteralsTests: XCTestCase {
         let words = list.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-        let checked = ["Sources", "Tests", "scripts"].flatMap { folder in
+        let checked = ["Sources", "Tests", "scripts", "docs"].flatMap { folder in
             (FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil)?
-                .compactMap { $0 as? URL } ?? []).filter { ["swift", "sh"].contains($0.pathExtension) }
+                .compactMap { $0 as? URL } ?? []).filter { ["swift", "sh", "md"].contains($0.pathExtension) }
         } + ["README.md", "Package.swift", ".gitignore"].map(root.appendingPathComponent)
         XCTAssertFalse(words.isEmpty)
         for file in checked {

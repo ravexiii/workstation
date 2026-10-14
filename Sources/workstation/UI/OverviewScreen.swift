@@ -50,7 +50,7 @@ private struct WelcomeCard: View {
                 step(1, "Профиль компании — если коллеги дали файл: адреса и цвет подставятся сами", "Настройки") { model.section = .settings }
                 step(2, "Доска Jira — ссылка из браузера и токен", "Настроить доску") { model.section = .settings }
                 step(3, "Почта Exchange — по желанию", "Почта") { model.section = .mail }
-                step(4, "Claude Code — по желанию", "Claude") { model.section = .claude }
+                step(4, "Claude Code и Codex — по желанию", "Claude") { model.section = .claude }
             }
         }
     }

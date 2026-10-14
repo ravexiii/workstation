@@ -8,22 +8,55 @@ private let maxStatusLineInputBytes = 1024 * 1024
 
 /** Подключение карточки Claude Code и сами хуки, которые Claude Code вызывает. */
 enum ClaudeCommands {
+    /**
+     * Хуки — в ~/.claude и в настройки Claude в Xcode (в ~/.claude он не смотрит). Каждое место — само по себе:
+     * не вышло в одном — второе всё равно подключается, а ошибка — в конце.
+     */
     static func setup(arguments: [String], paths: AppPaths) throws {
         if arguments.contains("--remove") {
-            let backup = try updateAgentSettings(at: paths.claudeSettingsFile) {
-                removingClaudeIntegration(from: $0, binary: paths.installedBinary)
-            }
-            print(backup == nil ? "Хуков WorkStation в настройках Claude Code нет." : "Хуки WorkStation убраны из \(paths.display(paths.claudeSettingsFile)).")
-            backup.map { print("Бэкап прежних настроек: \(paths.display($0))") }
+            try remove(paths: paths)
             return
         }
         guard FileManager.default.isExecutableFile(atPath: paths.installedBinary.path) else {
             throw LifecycleError.notInApp
         }
-        guard FileManager.default.fileExists(atPath: paths.claudeFiles.claudeDirectory.path) else {
-            print("Claude Code не найден (нет \(paths.display(paths.claudeFiles.claudeDirectory))) — установите его и запустите workstation claude-setup снова.")
+        let hasTerminalClaude = FileManager.default.fileExists(atPath: paths.claudeFiles.claudeDirectory.path)
+        guard hasTerminalClaude || hasXcodeClaude(paths: paths) else {
+            print("Claude Code не найден (нет \(paths.display(paths.claudeFiles.claudeDirectory)) и нет Claude в Xcode) — установите его и запустите workstation claude-setup снова.")
             return
         }
+        var failure: Error?
+        if hasTerminalClaude {
+            do { try connectTerminal(arguments: arguments, paths: paths) } catch { failure = error }
+        }
+        switch connectXcodeClaude(paths: paths) {
+        case .connected: print("Claude в Xcode: хуки в \(paths.display(paths.xcodeClaudeSettingsFile)) — их подхватят новые разговоры в Xcode.")
+        case .failed(let message): print("Claude в Xcode не подключён: \(message)")
+        case .noAgent: break
+        }
+        if let failure { throw failure }
+    }
+
+    private static func remove(paths: AppPaths) throws {
+        var failure: Error?
+        var backups: [URL] = []
+        let steps: [() throws -> URL?] = [
+            { try updateAgentSettings(at: paths.claudeSettingsFile) { removingClaudeIntegration(from: $0, binary: paths.installedBinary) } },
+            { try disconnectXcodeClaude(paths: paths) },
+        ]
+        for step in steps {
+            do { try step().map { backups.append($0) } } catch { failure = failure ?? error }
+        }
+        if !backups.isEmpty {
+            print("Хуки WorkStation убраны из настроек Claude Code.")
+        } else if failure == nil {
+            print("Хуков WorkStation в настройках Claude Code нет.")
+        }
+        backups.forEach { print("Бэкап прежних настроек: \(paths.display($0))") }
+        if let failure { throw failure }
+    }
+
+    private static func connectTerminal(arguments: [String], paths: AppPaths) throws {
         var keptForeignStatusLine = false
         let backup = try updateAgentSettings(at: paths.claudeSettingsFile) { settings in
             let change = installingClaudeIntegration(

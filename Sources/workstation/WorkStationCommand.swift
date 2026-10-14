@@ -1,7 +1,7 @@
 import AppKit
 import WorkStationKit
 
-let appVersion = "2.2.0"
+let appVersion = "2.2.1"
 
 private let usage = """
     WorkStation \(appVersion) — доска Jira, почта Exchange, Claude Code и Codex в окне на Mac и на USB-дисплее.
@@ -13,8 +13,8 @@ private let usage = """
       workstation profile import <файл> профиль компании: адреса, домен учёток, цвет, какие письма не считать
       workstation profile export <файл> профиль для коллег — из ваших настроек, без логина и секретов
       workstation profile show | reset  показать профиль или вернуть настройки по умолчанию
-      workstation claude-setup [--remove] подключить (или убрать) Claude Code: хуки в ~/.claude/settings.json
-      workstation codex-setup [--remove]  подключить (или убрать) Codex: хуки в ~/.codex/hooks.json
+      workstation claude-setup [--remove] подключить (или убрать) Claude Code: хуки в ~/.claude/settings.json и в Xcode
+      workstation codex-setup [--remove]  подключить (или убрать) Codex: хуки в ~/.codex/hooks.json и в Xcode
       workstation preview <файл.png>    нарисовать страницы LCD в PNG
       workstation uninstall             удалить всё: автозапуск, настройки, секреты, хуки Claude Code и Codex, приложение
     """

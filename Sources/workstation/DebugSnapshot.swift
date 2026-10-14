@@ -75,11 +75,12 @@ enum DebugSnapshot {
         ]),
     ])
 
+    /** Claude в разгаре дня: идёт сессия, лимиты и контекст. */
     private static let sampleClaude = ClaudeStatus(
-        activity: nil,
-        fiveHourLimit: nil,
-        weeklyLimit: nil,
-        context: nil,
+        activity: ClaudeActivity(state: .working, project: "checkout-app", otherSessions: 1),
+        fiveHourLimit: UsageLimit(usedPercent: 38, resetsAt: Date().addingTimeInterval(2 * 3600)),
+        weeklyLimit: UsageLimit(usedPercent: 21, resetsAt: Date().addingTimeInterval(4 * 86400)),
+        context: ContextUsage(usedPercent: 27, model: "Opus 5.5"),
         service: nil
     )
 }

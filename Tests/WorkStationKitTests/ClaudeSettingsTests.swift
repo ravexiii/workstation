@@ -127,6 +127,18 @@ final class ClaudeSettingsTests: XCTestCase {
         ((settings["hooks"] as? [String: Any])?[event] as? [[String: Any]]) ?? []
     }
 
+    func testHooksOnlyForXcodeLeaveStatusLineAlone() {
+        let foreign: [String: Any] = ["statusLine": ["type": "command", "command": "ccusage statusline"]]
+
+        let bare = installingClaudeIntegration(into: [:], binary: binary, replaceStatusLine: true, includesStatusLine: false)
+        let kept = installingClaudeIntegration(into: foreign, binary: binary, replaceStatusLine: true, includesStatusLine: false)
+
+        XCTAssertNil(bare.settings["statusLine"])
+        XCTAssertEqual(commands(bare.settings, "Stop"), ["\(program) claude-hook waiting"])
+        XCTAssertEqual((kept.settings["statusLine"] as? [String: Any])?["command"] as? String, "ccusage statusline")
+        XCTAssertFalse(kept.keptForeignStatusLine)
+    }
+
     func testAddsCodexHooksKeepingForeignOnesAndDescription() {
         let settings: [String: Any] = ["description": "мои хуки", "hooks": ["PostToolUse": [foreignHook]]]
 
