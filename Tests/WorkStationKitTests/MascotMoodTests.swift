@@ -23,6 +23,11 @@ final class MascotMoodTests: XCTestCase {
         XCTAssertEqual(mood(claude: busy), .working)
     }
 
+    func testWaitsWideEyedWhileIslandAsksForPermission() {
+        // Пока хук ждёт ответа в острове, терминал молчит и файлы сессии ещё говорят «работает»
+        XCTAssertEqual(mascotMood(claude: status(.working), status: AgentStatus(), events: .none, now: 1, isApprovalPending: true), .attention)
+    }
+
     func testPermissionRequestBeatsEverythingElse() {
         let events = MascotEvents.none
             .noting(claudeState: .working, now: 0)

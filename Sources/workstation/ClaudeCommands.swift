@@ -48,13 +48,23 @@ enum ClaudeCommands {
         backup.map { print("Бэкап прежних настроек: \(paths.display($0))") }
     }
 
-    /** Хук Claude Code: ничего не печатает (у UserPromptSubmit stdout попал бы в контекст модели) и не падает. */
+    /**
+     * Хук Claude Code: не падает и ничего не печатает (у UserPromptSubmit stdout попал бы в контекст модели) — кроме
+     * PermissionRequest, на который отвечает человек в острове: тогда печатает решение для Claude Code.
+     */
     static func hook(event: String?, paths: AppPaths) {
         guard let event = event.flatMap(ClaudeHookEvent.init(rawValue:)),
               let input = readStandardInput(maxBytes: maxHookInputBytes)
         else { return }
         let projectDirectory = ProcessInfo.processInfo.environment["CLAUDE_PROJECT_DIR"]
         recordClaudeHook(event, input: input, files: paths.claudeFiles, projectDirectory: projectDirectory)
+        guard event == .permission,
+              let answer = answerPermissionFromIsland(
+                input: input, projectDirectory: projectDirectory, socket: paths.approvalSocketFile, timeout: islandApprovalWait
+              )
+        else { return }
+        // Claude Code мог уже закрыть канал — тогда просто ничего
+        try? FileHandle.standardOutput.write(contentsOf: answer)
     }
 
     /** statusLine Claude Code: запоминает лимиты и контекст сессии и печатает короткую строку статуса. */

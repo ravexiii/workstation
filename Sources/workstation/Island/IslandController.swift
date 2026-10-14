@@ -5,7 +5,7 @@ import WorkStationKit
 
 // Панель с запасом под раскрытый остров, его тень и кошечку под ним; всё прозрачное пропускает щелчки
 // Ширина — под живое ушко: оно справа от выреза, а панель стоит по центру экрана
-private let panelSize = NSSize(width: 640, height: 300)
+private let panelSize = NSSize(width: 640, height: 360)
 // Курсор ближе этого к острову — опрос частый, чтобы наведение ощущалось сразу (сама частота — islandPollInterval)
 private let nearZone: CGFloat = 120
 // Ни мыши, ни клавиатуры столько времени — за Mac никого, остров прячется
@@ -27,6 +27,8 @@ struct IslandActions {
     let openClaude: () -> Void
     let openMail: () -> Void
     let openBoard: () -> Void
+    /** Ответ на запрос разрешения. */
+    let answer: (String, ApprovalDecision) -> Void
 }
 
 /**
@@ -41,6 +43,7 @@ final class IslandController {
     private let state: IslandState
     private let panel = IslandPanel(contentSize: panelSize)
     private let engine = MascotEngine()
+    private let approvals: ApprovalCenter
     private var presence = IslandPresence.hidden
     private var events = MascotEvents.none
     private var finishWatch = FinishWatch.initial
@@ -52,9 +55,11 @@ final class IslandController {
     private var subscriptions: Set<AnyCancellable> = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
-    init(model: AppModel, window: MainWindow?) {
+    /** [approvalSocket] — сокет для хуков Claude Code; nil — без ответов на разрешения (демо). */
+    init(model: AppModel, window: MainWindow?, approvalSocket: URL?) {
         self.model = model
         self.window = window
+        approvals = ApprovalCenter(socket: approvalSocket)
         settings = model.islandSettings
         state = IslandState(geometry: IslandGeometry(screenWidth: 0, safeAreaTop: 0, auxiliaryLeftWidth: nil, auxiliaryRightWidth: nil, menuBarHeight: 0))
         let root = IslandView(state: state, model: model, actions: makeActions())
@@ -74,6 +79,7 @@ final class IslandController {
         let isDisplayChanged = newSettings.display != settings.display
         settings = newSettings
         if isDisplayChanged { relocate() }
+        if settings.isEnabled && settings.answersPermissions { approvals.start() } else { approvals.stop() }
         guard settings.isEnabled else {
             stopPolling()
             apply(presence.hiding())
@@ -146,7 +152,8 @@ final class IslandController {
             isUserAway: secondsSinceLastInput() > awayAfter,
             isPointerInside: hover.contains(pointer),
             now: now,
-            alerts: freshIslandAlerts(events: events, kinds: settings.alerts, now: now)
+            alerts: freshIslandAlerts(events: events, kinds: settings.alerts, now: now),
+            hasApproval: state.approval != nil
         )))
         updateMood(now: now)
         updateEar()
@@ -192,11 +199,12 @@ final class IslandController {
         case .compact: return 1
         case .alert: return 2
         case .expanded: return 3
+        case .approval: return 4
         }
     }
 
     private func updateMood(now: TimeInterval) {
-        let mood = mascotMood(claude: model.claude, status: model.status, events: events, now: now)
+        let mood = mascotMood(claude: model.claude, status: model.status, events: events, now: now, isApprovalPending: state.approval != nil)
         guard mood != state.mood else { return }
         state.mood = mood
         state.moodStartedAt = now
@@ -232,6 +240,15 @@ final class IslandController {
             .sink { [weak self] _ in
                 guard let self else { return }
                 events = events.notingNewMail(now: islandClock())
+            }
+            .store(in: &subscriptions)
+        approvals.$pending
+            .sink { [weak self] pending in
+                guard let self else { return }
+                state.approval = pending.first
+                state.queuedApprovals = max(0, pending.count - 1)
+                // Карточка — сразу, не дожидаясь опроса: он бывает раз в секунду
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.tick() } }
             }
             .store(in: &subscriptions)
         model.$islandSettings
@@ -296,7 +313,8 @@ final class IslandController {
             openBoard: { [weak self] in
                 guard let self else { return }
                 if model.isBoardConfigured { model.openBoardInBrowser() } else { openWindow(at: .settings) }
-            }
+            },
+            answer: { [weak self] id, decision in self?.approvals.answer(id, decision) }
         )
     }
 
@@ -307,10 +325,18 @@ final class IslandController {
         case .alert:
             if presence.alert?.kind == .newMail, model.isMailConnected { model.openMailInBrowser() }
             apply(presence.dismissingAlert())
-        case .hidden, .expanded:
+        case .hidden, .expanded, .approval:
+            // Карточку запроса закрывают только её кнопки — не промах мимо них
             break
         }
     }
+
+    #if DEBUG
+    /** Демо: запрос разрешения без хука — кнопки только закрывают карточку. */
+    func showDemoApproval(_ request: ApprovalRequest) {
+        approvals.show(request)
+    }
+    #endif
 
     private func openWindow(at section: AppSection) {
         model.section = section

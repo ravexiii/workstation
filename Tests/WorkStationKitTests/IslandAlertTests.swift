@@ -168,6 +168,60 @@ final class IslandAlertTests: XCTestCase {
         XCTAssertEqual(events.attentionAt, 20)
     }
 
+    // MARK: - Запрос разрешения с кнопками
+
+    func testApprovalRequestOpensCardEvenOverSummaryAndWhenAway() {
+        let summary = compact().expandedByClick()
+        let away = compact().next(input(at: 1, isUserAway: true))
+
+        XCTAssertEqual(summary.next(approval(at: 2, isPointerInside: true)).mode, .approval)
+        XCTAssertEqual(away.next(approval(at: 2, isUserAway: true)).mode, .approval)
+        XCTAssertEqual(compact().next(approval(at: 2, alerts: [IslandAlert(kind: .newMail, startedAt: 2)])).mode, .approval)
+    }
+
+    func testApprovalStaysUntilAnsweredThenFolds() {
+        let card = compact().next(approval(at: 2))
+
+        XCTAssertEqual(card.next(approval(at: 60)).mode, .approval)
+        XCTAssertEqual(card.next(input(at: 61)).mode, .compact)
+        XCTAssertEqual(card.next(input(at: 61, isPointerInside: true)).mode, .expanded)
+        // Щелчок мимо кнопок не закрывает карточку
+        XCTAssertEqual(card.expandedByClick().mode, .approval)
+        XCTAssertEqual(card.dismissingAlert().mode, .approval)
+    }
+
+    func testTurnedOffIslandAsksNothing() {
+        XCTAssertEqual(compact().next(IslandInput(isEnabled: false, isUserAway: false, isPointerInside: false, now: 2, hasApproval: true)).mode, .hidden)
+    }
+
+    func testApprovalCardIsTallerThanAlertWithCatBelow() {
+        let geometry = IslandGeometry(screenWidth: 1728, safeAreaTop: 38, auxiliaryLeftWidth: 771.5, auxiliaryRightWidth: 771.5, menuBarHeight: 38)
+        let alert = IslandLayout(geometry: geometry, mode: .alert)
+        let layout = IslandLayout(geometry: geometry, mode: .approval)
+
+        XCTAssertGreaterThan(layout.size.height, alert.size.height + 40)
+        XCTAssertEqual(layout.frame(centerX: 864, top: 1117).midX, 864)
+        XCTAssertEqual(layout.mascotAnchor, CGPoint(x: layout.size.width / 2, y: layout.size.height))
+        XCTAssertGreaterThan(layout.accessoryFrame.width, 380)
+        XCTAssertEqual(islandPollInterval(mode: .approval, isPointerNear: false, mascotFrameInterval: nil), 1.0 / 6)
+    }
+
+    func testApprovalCardFitsItsText() {
+        let geometry = IslandGeometry(screenWidth: 1728, safeAreaTop: 38, auxiliaryLeftWidth: 771.5, auxiliaryRightWidth: 771.5, menuBarHeight: 38)
+        let short = ApprovalRequest(id: "a", tool: "Bash", detail: "npm test", isComplete: true, project: nil)
+        let multiline = ApprovalRequest(id: "b", tool: "Bash", detail: "a\nb\nc", isComplete: true, project: nil, alwaysRule: "Bash(a:*)")
+        let huge = ApprovalRequest(id: "c", tool: "Bash", detail: String(repeating: "x", count: 1000), isComplete: false, project: nil)
+
+        XCTAssertEqual(approvalCardLines(short), 1)
+        // Три строки команды и строка с правилом «Всегда»
+        XCTAssertEqual(approvalCardLines(multiline), 4)
+        XCTAssertEqual(approvalCardLines(huge), approvalVisibleLines)
+        XCTAssertGreaterThan(
+            IslandLayout(geometry: geometry, mode: .approval, approvalLines: 4).size.height,
+            IslandLayout(geometry: geometry, mode: .approval, approvalLines: 1).size.height + 40
+        )
+    }
+
     // MARK: - Как выглядит
 
     func testAlertCardIsCenteredBelowNotchWithCatUnderIt() {
@@ -193,6 +247,10 @@ final class IslandAlertTests: XCTestCase {
 
     private func alerts(_ alerts: [IslandAlert], at time: TimeInterval) -> IslandInput {
         IslandInput(isEnabled: true, isUserAway: false, isPointerInside: false, now: time, alerts: alerts)
+    }
+
+    private func approval(at time: TimeInterval, isUserAway: Bool = false, isPointerInside: Bool = false, alerts: [IslandAlert] = []) -> IslandInput {
+        IslandInput(isEnabled: true, isUserAway: isUserAway, isPointerInside: isPointerInside, now: time, alerts: alerts, hasApproval: true)
     }
 
     private func compact() -> IslandPresence {

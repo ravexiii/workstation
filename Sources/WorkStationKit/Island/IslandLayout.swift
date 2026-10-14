@@ -23,6 +23,12 @@ private let alertContentHeight: CGFloat = 72
 private let alertPadding: CGFloat = 16
 // Ушки и штрихи кошечки заходят на нижний край острова — текст держится выше
 private let catOverlap: CGFloat = 12
+// Запрос разрешения: заголовок, инструмент, команда (по строке на каждую видимую строку), кнопки
+private let approvalWidth: CGFloat = 480
+private let approvalBaseHeight: CGFloat = 104
+private let approvalLineHeight: CGFloat = 15
+// Строки вызова и до трёх строк правила «Всегда»
+private let maxApprovalLines = approvalVisibleLines + 3
 private let alertRadius: CGFloat = 22
 private let compactRadius: CGFloat = 10
 private let expandedRadius: CGFloat = 24
@@ -46,6 +52,8 @@ public enum IslandMode: Equatable, Sendable {
     case expanded
     /** Раскрылся сам: Claude ждёт разрешения, закончил или пришло письмо. */
     case alert
+    /** Запрос разрешения с кнопками: ждёт ответа. */
+    case approval
 }
 
 /**
@@ -68,12 +76,15 @@ public struct IslandLayout: Equatable, Sendable {
     public let contentTop: CGFloat
     public let hoverMargin: CGFloat
 
-    /** [isEarLive] — из isIslandEarLive: тонкий остров шире, со строкой о том, что делает Claude. */
-    public init(geometry: IslandGeometry, mode: IslandMode, isEarLive: Bool = false) {
+    /**
+     * [isEarLive] — из isIslandEarLive: тонкий остров шире, со строкой о том, что делает Claude.
+     * [approvalLines] — из approvalCardLines: карточка запроса по размеру текста.
+     */
+    public init(geometry: IslandGeometry, mode: IslandMode, isEarLive: Bool = false, approvalLines: Int = 1) {
         let bar = geometry.barHeight
         let ear = isEarLive ? liveEarWidth : earWidth
         let barWidth = isEarLive ? liveBarWidth : barWidth
-        hoverMargin = geometry.hasNotch || mode == .expanded || mode == .alert ? notchHoverMargin : 0
+        hoverMargin = geometry.hasNotch || mode == .expanded || mode == .alert || mode == .approval ? notchHoverMargin : 0
         contentTop = bar
         offsetX = mode == .compact && geometry.hasNotch ? ear / 2 : 0
         switch (mode, geometry.hasNotch) {
@@ -102,6 +113,14 @@ public struct IslandLayout: Equatable, Sendable {
             isVisible = true
             mascotScale = openCatScale
             accessoryFrame = CGRect(x: alertPadding, y: bar, width: size.width - 2 * alertPadding, height: alertContentHeight - catOverlap)
+        case (.approval, _):
+            let lines = CGFloat(min(max(approvalLines, 1), maxApprovalLines))
+            let content = approvalBaseHeight + lines * approvalLineHeight
+            size = CGSize(width: max(approvalWidth, geometry.notchWidth + 2 * alertPadding), height: bar + content)
+            bottomRadius = alertRadius
+            isVisible = true
+            mascotScale = openCatScale
+            accessoryFrame = CGRect(x: alertPadding, y: bar + 4, width: size.width - 2 * alertPadding, height: content - catOverlap - 4)
         case (.expanded, _):
             size = CGSize(width: max(expandedWidth, geometry.notchWidth + 2 * earWidth), height: bar + expandedContentHeight)
             bottomRadius = expandedRadius
@@ -141,4 +160,16 @@ public func isIslandEarLive(_ focus: ClaudeFocus?, now: Date) -> Bool {
     case .working, .attention: return true
     case .waiting: return now.timeIntervalSince(focus.changedAt) < liveAfterFinish
     }
+}
+
+/** Сколько строк в карточке запроса: видимые строки вызова и строки с правилом «Всегда» — ровно как их покажут. */
+public func approvalCardLines(_ request: ApprovalRequest) -> Int {
+    let detail = min(approvalVisibleLines, approvalDetailLines(request.detail).count)
+    let rule = request.canAlwaysAllow ? request.alwaysRule.map { approvalDetailLines(approvalAlwaysCaption($0)).count } ?? 0 : 0
+    return detail + rule
+}
+
+/** Подпись к «Всегда»: какое правило добавится и куда. */
+public func approvalAlwaysCaption(_ rule: String) -> String {
+    "«Всегда» добавит: \(rule)"
 }

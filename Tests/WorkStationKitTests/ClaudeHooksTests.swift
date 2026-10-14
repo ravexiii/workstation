@@ -37,6 +37,17 @@ final class ClaudeHooksTests: XCTestCase {
         XCTAssertEqual(try session()["state"] as? String, "working")
     }
 
+    func testMatchesFinishedToolByToolUseIdWhenPresent() throws {
+        hook(.working, #"{"session_id": "s-1"}"#)
+        hook(.permission, #"{"session_id": "s-1", "tool_name": "Write", "tool_use_id": "toolu_7", "tool_input": {"file_path": "/a", "content": "x"}}"#)
+        hook(.attention, #"{"session_id": "s-1", "notification_type": "permission_prompt"}"#)
+        hook(.toolDone, #"{"session_id": "s-1", "tool_name": "Write", "tool_use_id": "toolu_8", "tool_input": {"file_path": "/a", "content": "x"}}"#)
+        XCTAssertEqual(try session()["state"] as? String, "attention", "тот же вход, но другой вызов")
+
+        hook(.toolDone, #"{"session_id": "s-1", "tool_name": "Write", "tool_use_id": "toolu_7", "tool_input": {"file_path": "/a", "content": "changed"}}"#)
+        XCTAssertEqual(try session()["state"] as? String, "working")
+    }
+
     func testRemembersWhatClaudeDoesAndSinceWhenForTheIsland() throws {
         hook(.working, #"{"session_id": "s-1"}"#)
         let started = try session()["since"] as? Int

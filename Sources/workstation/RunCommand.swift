@@ -68,7 +68,7 @@ enum RunCommand {
             let delegate = AppDelegate(window: window)
             // Ссылка у NSApplication слабая — держит её defer ниже
             NSApplication.shared.delegate = delegate
-            return (model, window, StatusMenu(model: model, window: window), delegate, IslandController(model: model, window: window))
+            return (model, window, StatusMenu(model: model, window: window), delegate, IslandController(model: model, window: window, approvalSocket: paths.approvalSocketFile))
         }
         defer { withExtendedLifetime((menu, delegate, island)) {} }
         try await withThrowingTaskGroup(of: Void.self) { group in

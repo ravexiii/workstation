@@ -130,17 +130,17 @@ private func sessionState(_ event: ClaudeHookEvent, payload: [String: Any], prev
             "tool": toolKey(payload),
         ]
         let toolName = (payload["tool_name"] as? String).map { String($0.prefix(maxToolNameLength)) }
+        let toolId = (payload["tool_use_id"] as? String).map { String($0.prefix(maxToolNameLength)) }
         return pending.merging(turn) { current, _ in current }
-            .merging(fields(["toolName": toolName, "action": toolAction(payload)])) { $1 }
+            .merging(fields(["toolName": toolName, "toolId": toolId, "action": toolAction(payload)])) { $1 }
     case .attention:
         // Разрешение ждёт тот же вызов, что запомнил PermissionRequest; вопрос MCP-сервера ни к какому вызову не привязан
         let isPermission = payload["notification_type"] as? String == "permission_prompt"
-        let pending = isPermission ? fields(["tool": previous["tool"], "toolName": previous["toolName"]]) : [:]
+        let pending = isPermission ? fields(["tool": previous["tool"], "toolName": previous["toolName"], "toolId": previous["toolId"]]) : [:]
         let state: [String: Any] = ["state": event.rawValue, "at": at]
         return state.merging(turn) { $1 }.merging(pending) { $1 }
     case .toolDone:
-        if previous["state"] as? String == "attention", let pending = previous["tool"] as? String, pending != toolKey(payload),
-           !isAnsweredQuestion(payload, previous: previous) {
+        if previous["state"] as? String == "attention", previous["tool"] != nil, !isPendingCall(payload, previous: previous) {
             return nil
         }
         if payload["is_interrupt"] as? Bool == true { return ["state": ClaudeHookEvent.waiting.rawValue, "at": at] }
@@ -158,6 +158,15 @@ private func sessionState(_ event: ClaudeHookEvent, payload: [String: Any], prev
     case .ended:
         return nil
     }
+}
+
+/**
+ * Закончился тот вызов, что ждал разрешения: по tool_use_id, если он есть у обоих; иначе по подписи вызова или
+ * (ответ на вопрос меняет вход) по имени инструмента.
+ */
+private func isPendingCall(_ payload: [String: Any], previous: [String: Any]) -> Bool {
+    if let pending = previous["toolId"] as? String, let finished = payload["tool_use_id"] as? String { return pending == finished }
+    return previous["tool"] as? String == toolKey(payload) || isAnsweredQuestion(payload, previous: previous)
 }
 
 /** Ответили на вопрос, которого ждала сессия, хотя подпись вызова изменилась от дописанных ответов. */
@@ -190,7 +199,7 @@ private func matches(_ text: String, _ pattern: String) -> Bool {
 }
 
 /** «Edit · CheckoutViewModelTest.kt», «Bash · gradlew test»: инструмент и коротко, над чем он. */
-private func toolAction(_ payload: [String: Any]) -> String? {
+func toolAction(_ payload: [String: Any]) -> String? {
     guard let tool = payload["tool_name"] as? String, !tool.isEmpty else { return nil }
     // mcp__server__tool — достаточно имени самого инструмента
     let name = tool.components(separatedBy: "__").last.flatMap { $0.isEmpty ? nil : $0 } ?? tool

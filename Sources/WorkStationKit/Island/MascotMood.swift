@@ -97,11 +97,16 @@ public func islandClaudeState(_ claude: ClaudeStatus?) -> SessionState? {
     claude?.activity.map { $0.focus?.state ?? $0.state }
 }
 
-/** Самое срочное из того, что знает WorkStation. */
-public func mascotMood(claude: ClaudeStatus?, status: AgentStatus, events: MascotEvents, now: TimeInterval) -> MascotMood {
+/**
+ * Самое срочное из того, что знает WorkStation. [isApprovalPending] — остров ждёт ответа на запрос разрешения: в это
+ * время терминал молчит, и файлы сессии ещё говорят «работает».
+ */
+public func mascotMood(
+    claude: ClaudeStatus?, status: AgentStatus, events: MascotEvents, now: TimeInterval, isApprovalPending: Bool = false
+) -> MascotMood {
     let state = islandClaudeState(claude)
     var moods: [MascotMood] = [.idle]
-    if state == .attention { moods.append(.attention) }
+    if state == .attention || isApprovalPending { moods.append(.attention) }
     if state == .working { moods.append(.working) }
     if let at = events.finishedAt, now - at < finishedDuration { moods.append(.finished) }
     if let at = events.newMailAt, now - at < newMailDuration { moods.append(.newMail) }

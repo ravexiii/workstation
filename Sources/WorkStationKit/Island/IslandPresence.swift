@@ -19,13 +19,16 @@ public struct IslandInput: Equatable, Sendable {
     public let now: TimeInterval
     /** Свежие оповещения от самого срочного — из freshIslandAlerts. */
     public let alerts: [IslandAlert]
+    /** Claude ждёт ответа на запрос разрешения прямо в острове. */
+    public let hasApproval: Bool
 
-    public init(isEnabled: Bool, isUserAway: Bool, isPointerInside: Bool, now: TimeInterval, alerts: [IslandAlert] = []) {
+    public init(isEnabled: Bool, isUserAway: Bool, isPointerInside: Bool, now: TimeInterval, alerts: [IslandAlert] = [], hasApproval: Bool = false) {
         self.isEnabled = isEnabled
         self.isUserAway = isUserAway
         self.isPointerInside = isPointerInside
         self.now = now
         self.alerts = alerts
+        self.hasApproval = hasApproval
     }
 }
 
@@ -60,6 +63,8 @@ public struct IslandPresence: Equatable, Sendable {
         let seen = mode == .expanded ? fresh : self.seen.intersection(fresh)
         let state = IslandPresence(mode: mode, alert: nil, seen: seen, hoverSince: hoverSince, leftAt: leftAt)
         guard input.isEnabled else { return state.moving(to: .hidden) }
+        // Запрос разрешения ждёт человека: поверх всего, даже открытой сводки, и когда за Mac никого
+        if input.hasApproval { return state.moving(to: .approval) }
         let alert = input.alerts.first { !seen.contains($0) }
         guard !input.isUserAway || alert?.kind == .permission else { return state.moving(to: .hidden) }
         if let alert, mode != .expanded {
@@ -73,8 +78,8 @@ public struct IslandPresence: Equatable, Sendable {
         switch mode {
         case .hidden:
             return moving(to: .compact)
-        case .alert:
-            // Оповещение кончилось: курсор на острове — пусть остаётся сводка, иначе сворачиваемся
+        case .alert, .approval:
+            // Оповещение кончилось или на запрос ответили: курсор на острове — пусть остаётся сводка
             return moving(to: input.isPointerInside ? .expanded : .compact)
         case .compact:
             guard input.isPointerInside else { return moving(to: .compact) }

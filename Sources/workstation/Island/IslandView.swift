@@ -23,10 +23,10 @@ struct IslandView: View {
         ZStack(alignment: .topLeading) {
             IslandShape(
                 bottomRadius: layout.bottomRadius,
-                earRadius: state.mode == .expanded || state.mode == .alert ? expandedEarRadius : compactEarRadius
+                earRadius: [.expanded, .alert, .approval].contains(state.mode) ? expandedEarRadius : compactEarRadius
             )
             .fill(Color.black)
-            .shadow(color: .black.opacity(state.mode == .expanded || state.mode == .alert ? 0.35 : 0), radius: expandedShadowRadius, y: 4)
+            .shadow(color: .black.opacity([.expanded, .alert, .approval].contains(state.mode) ? 0.35 : 0), radius: expandedShadowRadius, y: 4)
             content(layout)
             MascotView(mascot: state.mascot)
                 .frame(width: catViewWidth * layout.mascotScale, height: catViewHeight * layout.mascotScale)
@@ -63,6 +63,13 @@ struct IslandView: View {
         case .alert:
             if let alert = state.alert {
                 IslandAlertCard(alert: alert, model: model)
+                    .frame(width: layout.accessoryFrame.width, height: layout.accessoryFrame.height)
+                    .offset(x: layout.accessoryFrame.minX, y: layout.accessoryFrame.minY)
+                    .transition(.opacity.animation(contentFadeIn))
+            }
+        case .approval:
+            if let approval = state.approval {
+                IslandApprovalCard(item: approval, queued: state.queuedApprovals) { actions.answer(approval.id, $0) }
                     .frame(width: layout.accessoryFrame.width, height: layout.accessoryFrame.height)
                     .offset(x: layout.accessoryFrame.minX, y: layout.accessoryFrame.minY)
                     .transition(.opacity.animation(contentFadeIn))

@@ -145,6 +145,17 @@ private struct IslandSettingsCard: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 520)
                 .disabled(!model.islandSettings.isEnabled)
+                Toggle(isOn: Binding(get: { model.islandSettings.answersPermissions }, set: { model.saveIsland(model.islandSettings.with(answersPermissions: $0)) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Отвечать на запросы разрешений Claude Code в острове").font(M3Font.bodyLarge)
+                        Text("Разрешить, запретить или отдать в терминал. Пока остров ждёт (до минуты), терминал вопрос не показывает. Опасные команды — удержанием, длинные — только в терминале.")
+                            .font(M3Font.bodySmall)
+                            .foregroundStyle(Color(m3.onSurfaceVariant))
+                    }
+                }
+                .toggleStyle(.switch)
+                .tint(Color(m3.primary))
+                .disabled(!model.islandSettings.isEnabled)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Раскрываться самому, когда").font(M3Font.bodyMedium)
                     ForEach(IslandAlertKind.allCases, id: \.self) { kind in

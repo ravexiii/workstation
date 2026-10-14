@@ -49,6 +49,15 @@ final class IslandSettingsTests: XCTestCase {
         XCTAssertEqual(quiet.with(alert: .newMail, isOn: true), .standard)
     }
 
+    func testAnswersPermissionsFromIslandByDefaultAndCanBeTurnedOff() throws {
+        XCTAssertTrue(IslandSettings.standard.answersPermissions)
+
+        try saveIslandSettings(IslandSettings.standard.with(answersPermissions: false), paths: paths)
+
+        XCTAssertFalse(loadIslandSettings(paths: paths).answersPermissions)
+        XCTAssertEqual(loadIslandSettings(paths: paths).alerts, IslandSettings.standard.alerts)
+    }
+
     func testUnknownAlertKindsInFileAreIgnored() throws {
         try ensurePrivateDirectory(paths.supportDirectory)
         try Data(#"{"alerts": ["finished", "fireworks"]}"#.utf8).write(to: paths.islandSettingsFile)

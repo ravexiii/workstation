@@ -50,6 +50,8 @@ public struct AppPaths: Sendable {
     public var profileFile: URL { supportDirectory.appendingPathComponent("profile.json") }
     /** Остров у выреза: показывать ли и на каком экране. */
     public var islandSettingsFile: URL { supportDirectory.appendingPathComponent("island.json") }
+    /** Через него хук Claude Code спрашивает разрешение в острове; есть, пока агент работает. */
+    public var approvalSocketFile: URL { supportDirectory.appendingPathComponent("approvals.sock") }
     public var launchAgentFile: URL { home.appendingPathComponent("Library/LaunchAgents/\(product.launchAgentLabel).plist") }
     public var logFile: URL { home.appendingPathComponent("Library/Logs/\(product.directoryName).log") }
     public var claudeFiles: ClaudeFiles {

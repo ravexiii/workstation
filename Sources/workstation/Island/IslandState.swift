@@ -10,6 +10,9 @@ final class IslandState: ObservableObject {
     @Published var alert: IslandAlert?
     /** Claude занят — правое ушко шире: что он делает, таймер, лимиты. */
     @Published var isEarLive = false
+    /** Запрос разрешения на карточке — первый в очереди — и сколько ещё ждут. */
+    @Published var approval: PendingApproval?
+    @Published var queuedApprovals = 0
     @Published var mood = MascotMood.idle
     /** Когда началось нынешнее настроение — от этого считаются прыжки и подскоки. */
     @Published var moodStartedAt: TimeInterval = 0
@@ -24,7 +27,9 @@ final class IslandState: ObservableObject {
         self.geometry = geometry
     }
 
-    var layout: IslandLayout { IslandLayout(geometry: geometry, mode: mode, isEarLive: isEarLive) }
+    var layout: IslandLayout {
+        IslandLayout(geometry: geometry, mode: mode, isEarLive: isEarLive, approvalLines: approval.map { approvalCardLines($0.request) } ?? 1)
+    }
 }
 
 /** Монотонное время для острова: не прыгает, если часы Mac перевели. */

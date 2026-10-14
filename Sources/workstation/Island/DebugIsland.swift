@@ -6,7 +6,7 @@ import WorkStationKit
 // Демо листает настроения раз в столько секунд
 private let demoStepInterval: TimeInterval = 4
 private let demoReportDelay: TimeInterval = 0.6
-private let snapshotSize = NSSize(width: 640, height: 300)
+private let snapshotSize = NSSize(width: 640, height: 360)
 // Взгляд на снимках: чуть вправо и вниз — видно и поворот, и глаза
 private let snapshotLook = CGPoint(x: 0.5, y: -0.3)
 private let catSheetScale: CGFloat = 8
@@ -36,13 +36,14 @@ enum DebugIsland {
         MainActor.assumeIsolated {
             NSApplication.shared.setActivationPolicy(.accessory)
             let model = makeModel()
-            let island = IslandController(model: model, window: nil)
+            let island = IslandController(model: model, window: nil, approvalSocket: nil)
             var step = 0
             let timer = Timer(timeInterval: demoStepInterval, repeats: true) { _ in
                 MainActor.assumeIsolated {
                     step += 1
                     let scene = demoScenes[step % demoScenes.count]
                     scene.apply(model)
+                    if scene.title == demoApprovalScene { island.showDemoApproval(demoApprovals[step % demoApprovals.count]) }
                     // Режим — когда остров успел отозваться на сцену
                     DispatchQueue.main.asyncAfter(deadline: .now() + demoReportDelay) {
                         print("Остров: \(scene.title) → \(island.mode)")
@@ -108,6 +109,18 @@ enum DebugIsland {
                 try png.write(to: directory.appendingPathComponent("alert-\(kind)-\(name).png"))
             }
         }
+        for (index, request) in demoApprovals.enumerated() {
+            for (name, geometry) in [("notch", notched), ("bar", external)] {
+                let state = IslandState(geometry: geometry)
+                state.mode = .approval
+                state.approval = PendingApproval(request: request, deadline: Date().addingTimeInterval(42))
+                state.queuedApprovals = index
+                state.mood = .attention
+                state.mascot.show(stillFrame(mood: .attention))
+                let png = try snapshot(IslandView(state: state, model: model, actions: noActions))
+                try png.write(to: directory.appendingPathComponent("approval-\(index)-\(name).png"))
+            }
+        }
         print("Готово: \(directory.path)")
     }
 
@@ -145,7 +158,7 @@ enum DebugIsland {
         catFrame(CatInput(mood: mood, elapsed: snapshotElapsed[mood] ?? 1, time: 1.2, look: snapshotLook, eyeOpenness: 1, isReduceMotion: false))
     }
 
-    private static let noActions = IslandActions(tap: {}, openClaude: {}, openMail: {}, openBoard: {})
+    private static let noActions = IslandActions(tap: {}, openClaude: {}, openMail: {}, openBoard: {}, answer: { _, _ in })
 }
 
 /** Шаг демо: что поменять в модели, чтобы маскот сменил настроение. */
@@ -153,6 +166,25 @@ private struct DemoScene {
     let title: String
     let apply: @MainActor (AppModel) -> Void
 }
+
+private let demoApprovalScene = "Claude ждёт разрешения"
+// Обычный запрос, опасный и такой длинный, что разрешить можно только в терминале
+private let demoApprovals = [
+    ApprovalRequest(
+        id: "demo-1", tool: "Bash", detail: "./gradlew testDebugUnitTest --tests '*Checkout*'", isComplete: true,
+        project: "jira-lcd", alwaysRule: "Bash(./gradlew testDebugUnitTest:*)", summary: "Bash · gradlew testDebugUnitTest"
+    ),
+    ApprovalRequest(
+        id: "demo-2", tool: "Bash", detail: "rm -rf build/ .gradle/caches", isComplete: true, project: "jira-lcd",
+        alwaysRule: "Bash(rm:*)", risk: "удаляет рекурсивно", summary: "Bash · rm"
+    ),
+    ApprovalRequest(
+        id: "demo-3", tool: "Edit",
+        detail: "Sources/CheckoutViewModel.kt\n− private val paymentTimeout = 30.seconds\n+ private val paymentTimeout = 60.seconds\n+ private val retryCount = 3",
+        isComplete: true,
+        project: "jira-lcd", change: "+2 −1", summary: "Edit · CheckoutViewModel.kt"
+    ),
+]
 
 private let demoScenes: [DemoScene] = [
     DemoScene(title: "покой") { model in
