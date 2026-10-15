@@ -3,9 +3,8 @@ import Combine
 import SwiftUI
 import WorkStationKit
 
-// Панель с запасом под раскрытый остров, его тень и кошечку под ним; всё прозрачное пропускает щелчки
-// Ширина — под живое ушко: оно справа от выреза, а панель стоит по центру экрана
-private let panelSize = NSSize(width: 640, height: 360)
+// Панель — islandPanelSize; всё прозрачное в ней пропускает щелчки
+private let panelSize = NSSize(width: islandPanelSize.width, height: islandPanelSize.height)
 // Курсор ближе этого к острову — опрос частый, чтобы наведение ощущалось сразу (сама частота — islandPollInterval)
 private let nearZone: CGFloat = 120
 // Ни мыши, ни клавиатуры столько времени — за Mac никого, остров прячется
@@ -13,6 +12,10 @@ private let awayAfter: TimeInterval = 3 * 60
 private let growAnimation = Animation.spring(response: 0.45, dampingFraction: 0.72)
 private let shrinkAnimation = Animation.timingCurve(0.45, 0, 0.2, 1, duration: 0.3)
 private let reducedAnimation = Animation.easeInOut(duration: 0.2)
+// Кошечка спускается за работой и забирается обратно не спеша — как кошка
+private let moodAnimation = Animation.easeInOut(duration: 0.6)
+// Не занят ли вырез чужим островом — список окон раз в пару секунд: дешевле, чем на каждом шаге опроса
+private let notchCheckInterval: TimeInterval = 2
 
 /** Почему остров на паузе: блокировка и сон экрана приходят отдельно и снимаются каждый своим событием. */
 private enum PauseReason {
@@ -52,6 +55,8 @@ final class IslandController {
     private var timer: Timer?
     private var pollInterval: TimeInterval = 0
     private var pauseReasons: Set<PauseReason> = []
+    private var isNotchTaken = false
+    private var notchCheckedAt = -TimeInterval.infinity
     private var subscriptions: Set<AnyCancellable> = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
@@ -108,6 +113,8 @@ final class IslandController {
             menuBarHeight: frame.maxY - target.visibleFrame.maxY
         )
         if geometry != state.geometry { state.geometry = geometry }
+        // Другой экран — у его выреза свои соседи: проверить на следующем шаге, а не через пару секунд
+        notchCheckedAt = -TimeInterval.infinity
         panel.setFrame(NSRect(x: frame.midX - panelSize.width / 2, y: frame.maxY - panelSize.height, width: panelSize.width, height: panelSize.height), display: true)
         updateMascotCenter()
     }
@@ -146,6 +153,7 @@ final class IslandController {
         }
         guard let frame = screen?.frame else { return }
         let now = islandClock()
+        updateNotchNeighbors(now: now)
         let hover = state.layout.hoverFrame(centerX: frame.midX, top: frame.maxY)
         apply(presence.next(IslandInput(
             isEnabled: settings.isEnabled,
@@ -153,10 +161,12 @@ final class IslandController {
             isPointerInside: hover.contains(pointer),
             now: now,
             alerts: freshIslandAlerts(events: events, kinds: settings.alerts, now: now),
-            hasApproval: state.approval != nil
+            hasApproval: state.approval != nil,
+            isNotchTaken: settings.yieldsNotch && isNotchTaken
         )))
         updateMood(now: now)
         updateEar()
+        updateTicker()
         let mascotFrameInterval = stepMascot(now: now, pointer: pointer)
         let active = state.layout.hoverFrame(centerX: frame.midX, top: frame.maxY)
         let isOverIsland = state.mode != .hidden && active.contains(pointer)
@@ -190,7 +200,41 @@ final class IslandController {
             state.mode = next.mode
             state.alert = next.alert
         }
+        // Чужой остров на том же уровне окон мог оказаться поверх — запрос разрешения должен быть виден
+        if settings.yieldsNotch && isNotchTaken, next.mode == .alert || next.mode == .approval { panel.orderFrontRegardless() }
         updateMascotCenter()
+    }
+
+    /**
+     * Чужой остров у выреза (NotchNook, Boring Notch…) — уступаем ему место: см. IslandInput.isNotchTaken. Список окон
+     * с их рамками и владельцами macOS отдаёт без разрешения «Запись экрана».
+     */
+    private func updateNotchNeighbors(now: TimeInterval) {
+        guard now - notchCheckedAt >= notchCheckInterval, let screen, let primary = NSScreen.screens.first else { return }
+        notchCheckedAt = now
+        let notch = IslandLayout(geometry: state.geometry, mode: .hidden).frame(centerX: screen.frame.midX, top: screen.frame.maxY)
+        // Из AppKit (y вверх от низа главного экрана) в CG (y вниз от его верха)
+        let notchInWindowList = CGRect(x: notch.minX, y: primary.frame.maxY - notch.maxY, width: notch.width, height: notch.height)
+        let isTaken = isNotchTakenByOtherApp(
+            windows: onScreenWindows(), notch: notchInWindowList, screenWidth: screen.frame.width, ownPID: getpid()
+        )
+        guard isTaken != isNotchTaken else { return }
+        isNotchTaken = isTaken
+        model.show(isNotchTaken: isTaken)
+    }
+
+    private func onScreenWindows() -> [ScreenWindow] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.compactMap { info in
+            guard let pid = info[kCGWindowOwnerPID as String] as? Int32,
+                  let layer = info[kCGWindowLayer as String] as? Int,
+                  let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) })
+            else { return nil }
+            return ScreenWindow(
+                ownerPID: pid, ownerName: info[kCGWindowOwnerName as String] as? String ?? "", layer: layer, bounds: bounds,
+                alpha: info[kCGWindowAlpha as String] as? Double ?? 1
+            )
+        }
     }
 
     private func rank(_ mode: IslandMode) -> Int {
@@ -206,7 +250,13 @@ final class IslandController {
     private func updateMood(now: TimeInterval) {
         let mood = mascotMood(claude: model.claude, status: model.status, events: events, now: now, isApprovalPending: state.approval != nil)
         guard mood != state.mood else { return }
-        state.mood = mood
+        // Взялась за работу — спустилась и крупнее, задремала — подвинулась под «z»: остров и кошечка меняются плавно
+        if state.layout(mood: mood) != state.layout {
+            withAnimation(state.isReduceMotion ? reducedAnimation : moodAnimation) { state.mood = mood }
+            updateMascotCenter()
+        } else {
+            state.mood = mood
+        }
         state.moodStartedAt = now
     }
 
@@ -215,6 +265,15 @@ final class IslandController {
         let isLive = isIslandEarLive(model.claude?.activity?.focus, now: Date())
         guard isLive != state.isEarLive else { return }
         withAnimation(state.isReduceMotion ? reducedAnimation : growAnimation) { state.isEarLive = isLive }
+    }
+
+    /** Лента появляется, когда есть задачи или свежее письмо, шириной по самой длинной строке, и уходит, когда листать нечего. */
+    private func updateTicker() {
+        let items = islandTickerItems(board: model.taskBoard, newMail: model.lastNewMail, now: Date())
+        let width = islandTickerContentWidth(items, isSingleLine: !state.geometry.hasNotch)
+        guard abs(width - state.tickerWidth) >= 1 else { return }
+        withAnimation(state.isReduceMotion ? reducedAnimation : moodAnimation) { state.tickerWidth = width }
+        updateMascotCenter()
     }
 
     private func secondsSinceLastInput() -> TimeInterval {

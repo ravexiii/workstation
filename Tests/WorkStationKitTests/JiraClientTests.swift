@@ -11,6 +11,7 @@ final class JiraClientTests: XCTestCase {
     override func tearDown() {
         StubUrlProtocol.handler = nil
         StubUrlProtocol.redirect = nil
+        StubUrlProtocol.headers = nil
         super.tearDown()
     }
 
@@ -64,6 +65,37 @@ final class JiraClientTests: XCTestCase {
         StubUrlProtocol.handler = { _ in (401, Data()) }
 
         await assertThrows(JiraError.http(401))
+    }
+
+    func testMapsForbiddenWithoutJiraLoginHeadersToForbidden() async {
+        // Так отвечает прокси компании, пока поднимается VPN, — токен при этом верный
+        StubUrlProtocol.handler = { _ in (403, Data("<html>Access denied</html>".utf8)) }
+
+        await assertThrows(JiraError.forbidden)
+    }
+
+    func testMapsForbiddenWithDeniedLoginToRejectedToken() async {
+        StubUrlProtocol.headers = ["X-Seraph-LoginReason": "AUTHENTICATED_FAILED"]
+        StubUrlProtocol.handler = { _ in (403, Data()) }
+
+        await assertThrows(JiraError.http(403))
+    }
+
+    func testMapsCaptchaChallengeToRejectedToken() async {
+        StubUrlProtocol.headers = [
+            "X-Seraph-LoginReason": "AUTHENTICATION_DENIED",
+            "X-Authentication-Denied-Reason": "CAPTCHA_CHALLENGE; login-url=https://jira.example/login.jsp",
+        ]
+        StubUrlProtocol.handler = { _ in (403, Data()) }
+
+        await assertThrows(JiraError.http(403))
+    }
+
+    func testMapsForbiddenWithoutPermissionToForbidden() async {
+        StubUrlProtocol.headers = ["X-Seraph-LoginReason": "AUTHORISATION_FAILED"]
+        StubUrlProtocol.handler = { _ in (403, Data()) }
+
+        await assertThrows(JiraError.forbidden)
     }
 
     func testMapsNonJsonBodyToUnexpectedResponse() async {

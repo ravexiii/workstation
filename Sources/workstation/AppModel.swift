@@ -43,6 +43,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var isClaudeConnected = false
     @Published private(set) var isCodexConnected = false
     @Published private(set) var islandSettings = IslandSettings.standard
+    /** У выреза чужой остров — наш уступает ему место; видно в настройках острова. */
+    @Published private(set) var isNotchTaken = false
     @Published private(set) var isBusy = false
     @Published var result: ActionResult?
     /** Профиль, который ждёт подтверждения: импорт покажет его серверы перед сохранением. */
@@ -93,6 +95,10 @@ final class AppModel: ObservableObject {
 
     func show(claude newStatus: ClaudeStatus) {
         if newStatus != claude { claude = newStatus }
+    }
+
+    func show(isNotchTaken taken: Bool) {
+        if taken != isNotchTaken { isNotchTaken = taken }
     }
 
     /** Раз в секунду: LCD, флаг скрытой доски и превью страниц — без сети, перерисовка только при изменении. */

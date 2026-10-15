@@ -112,7 +112,7 @@ final class NoCompanyLiteralsTests: XCTestCase {
         let checked = ["Sources", "Tests", "scripts", "docs"].flatMap { folder in
             (FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil)?
                 .compactMap { $0 as? URL } ?? []).filter { ["swift", "sh", "md"].contains($0.pathExtension) }
-        } + ["README.md", "Package.swift", ".gitignore"].map(root.appendingPathComponent)
+        } + ["README.md", "LICENSE", "install.sh", "Package.swift", ".gitignore"].map(root.appendingPathComponent)
         XCTAssertFalse(words.isEmpty)
         for file in checked {
             guard let text = try? String(contentsOf: file, encoding: .utf8).lowercased() else { continue }

@@ -21,22 +21,28 @@ public struct IslandInput: Equatable, Sendable {
     public let alerts: [IslandAlert]
     /** Claude ждёт ответа на запрос разрешения прямо в острове. */
     public let hasApproval: Bool
+    /** У выреза свой остров у другой программы — из isNotchTakenByOtherApp. */
+    public let isNotchTaken: Bool
 
-    public init(isEnabled: Bool, isUserAway: Bool, isPointerInside: Bool, now: TimeInterval, alerts: [IslandAlert] = [], hasApproval: Bool = false) {
+    public init(
+        isEnabled: Bool, isUserAway: Bool, isPointerInside: Bool, now: TimeInterval,
+        alerts: [IslandAlert] = [], hasApproval: Bool = false, isNotchTaken: Bool = false
+    ) {
         self.isEnabled = isEnabled
         self.isUserAway = isUserAway
         self.isPointerInside = isPointerInside
         self.now = now
         self.alerts = alerts
         self.hasApproval = hasApproval
+        self.isNotchTaken = isNotchTaken
     }
 }
 
 /**
  * Режим острова: выключен или никого нет — невидим; иначе тонкий у выреза; наведение (с задержкой) или щелчок
  * раскрывают его, а когда курсор ушёл — сворачивается. Оповещение раскрывает его само, но не перебивает открытую
- * сводку — и считается увиденным; закрытое щелчком не всплывает снова, пока оно свежее. Пока за Mac никого,
- * раскрывается только запрос разрешения.
+ * сводку — и считается увиденным; закрытое щелчком не всплывает снова, пока оно свежее. Пока за Mac никого или
+ * вырез занят чужим островом, остров спрятан и раскрывается только запросом разрешения.
  */
 public struct IslandPresence: Equatable, Sendable {
     public let mode: IslandMode
@@ -66,7 +72,8 @@ public struct IslandPresence: Equatable, Sendable {
         // Запрос разрешения ждёт человека: поверх всего, даже открытой сводки, и когда за Mac никого
         if input.hasApproval { return state.moving(to: .approval) }
         let alert = input.alerts.first { !seen.contains($0) }
-        guard !input.isUserAway || alert?.kind == .permission else { return state.moving(to: .hidden) }
+        // Вырез у чужого острова: и наведение, и сводка — его; наш только спрашивает разрешение и снова прячется
+        guard !input.isUserAway && !input.isNotchTaken || alert?.kind == .permission else { return state.moving(to: .hidden) }
         if let alert, mode != .expanded {
             return IslandPresence(mode: .alert, alert: alert, seen: seen, hoverSince: nil, leftAt: nil)
         }

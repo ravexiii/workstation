@@ -98,6 +98,23 @@ final class IslandAlertTests: XCTestCase {
         XCTAssertEqual(away.next(input(at: 2, isUserAway: true, alert: IslandAlert(kind: .newMail, startedAt: 2))).mode, .hidden)
     }
 
+    func testYieldsTakenNotchAndShowsOnlyPermissionRequests() {
+        let yielding = compact().next(taken(at: 1))
+
+        XCTAssertEqual(yielding.mode, .hidden)
+        // Наведение — чужому острову: наш не раскрывается
+        XCTAssertEqual(yielding.next(taken(at: 2, isPointerInside: true)).next(taken(at: 3, isPointerInside: true)).mode, .hidden)
+        XCTAssertEqual(yielding.next(taken(at: 4, alert: IslandAlert(kind: .newMail, startedAt: 4))).mode, .hidden)
+        XCTAssertEqual(yielding.next(taken(at: 4, alert: IslandAlert(kind: .finished, startedAt: 4))).mode, .hidden)
+        let asking = yielding.next(taken(at: 5, alert: IslandAlert(kind: .permission, startedAt: 5)))
+        XCTAssertEqual(asking.mode, .alert)
+        // Спросили — и снова спрятался
+        XCTAssertEqual(asking.next(taken(at: 30)).mode, .hidden)
+        XCTAssertEqual(yielding.next(IslandInput(isEnabled: true, isUserAway: false, isPointerInside: false, now: 6, hasApproval: true, isNotchTaken: true)).mode, .approval)
+        // Вырез освободился — остров вернулся
+        XCTAssertEqual(yielding.next(input(at: 7)).mode, .compact)
+    }
+
     func testTurnedOffIslandShowsNoAlerts() {
         let alert = IslandAlert(kind: .permission, startedAt: 2)
 
@@ -201,7 +218,8 @@ final class IslandAlertTests: XCTestCase {
 
         XCTAssertGreaterThan(layout.size.height, alert.size.height + 40)
         XCTAssertEqual(layout.frame(centerX: 864, top: 1117).midX, 864)
-        XCTAssertEqual(layout.mascotAnchor, CGPoint(x: layout.size.width / 2, y: layout.size.height))
+        XCTAssertEqual(layout.mascotAnchor.y, layout.size.height)
+        XCTAssertEqual(layout.mascotAnchor.x, alert.mascotAnchor.x)
         XCTAssertGreaterThan(layout.accessoryFrame.width, 380)
         XCTAssertEqual(islandPollInterval(mode: .approval, isPointerNear: false, mascotFrameInterval: nil), 1.0 / 6)
     }
@@ -224,7 +242,7 @@ final class IslandAlertTests: XCTestCase {
 
     // MARK: - Как выглядит
 
-    func testAlertCardIsCenteredBelowNotchWithCatUnderIt() {
+    func testAlertCardIsCenteredBelowNotchWithCatUnderItsLeftPart() {
         let geometry = IslandGeometry(screenWidth: 1728, safeAreaTop: 38, auxiliaryLeftWidth: 771.5, auxiliaryRightWidth: 771.5, menuBarHeight: 38)
         let compact = IslandLayout(geometry: geometry, mode: .compact)
         let expanded = IslandLayout(geometry: geometry, mode: .expanded)
@@ -234,7 +252,8 @@ final class IslandAlertTests: XCTestCase {
         XCTAssertEqual(layout.frame(centerX: 864, top: 1117).midX, 864)
         XCTAssertGreaterThan(layout.size.height, compact.size.height + 40)
         XCTAssertLessThan(layout.size.height, expanded.size.height)
-        XCTAssertEqual(layout.mascotAnchor, CGPoint(x: layout.size.width / 2, y: layout.size.height))
+        XCTAssertEqual(layout.mascotAnchor.y, layout.size.height)
+        XCTAssertLessThan(layout.mascotAnchor.x, layout.size.width / 2)
         XCTAssertGreaterThanOrEqual(layout.mascotScale, compact.mascotScale)
         XCTAssertGreaterThanOrEqual(layout.accessoryFrame.minY, layout.contentTop)
         XCTAssertGreaterThan(layout.accessoryFrame.width, 300)
@@ -259,5 +278,9 @@ final class IslandAlertTests: XCTestCase {
 
     private func input(at time: TimeInterval, isUserAway: Bool = false, isPointerInside: Bool = false, alert: IslandAlert? = nil) -> IslandInput {
         IslandInput(isEnabled: true, isUserAway: isUserAway, isPointerInside: isPointerInside, now: time, alerts: alert.map { [$0] } ?? [])
+    }
+
+    private func taken(at time: TimeInterval, isPointerInside: Bool = false, alert: IslandAlert? = nil) -> IslandInput {
+        IslandInput(isEnabled: true, isUserAway: false, isPointerInside: isPointerInside, now: time, alerts: alert.map { [$0] } ?? [], isNotchTaken: true)
     }
 }

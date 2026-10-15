@@ -35,7 +35,9 @@ struct IslandEar: View {
         if isLive, let focus = model.claude?.activity?.focus {
             LiveEar(focus: focus, mail: unreadMail, isSingleLine: isSingleLine)
         } else {
+            // Вплотную к вырезу, а не посередине ушка
             IslandCounters(claude: model.claude, status: model.status, scheme: model.theme.dark)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
     }
 

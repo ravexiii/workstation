@@ -147,7 +147,7 @@ public final class JiraCloudClient: Sendable {
         do {
             let (bytes, response) = try await session.bytes(for: request, delegate: SameServerRedirects.shared)
             guard let http = response as? HTTPURLResponse else { throw JiraError.unexpectedResponse }
-            guard (200..<300).contains(http.statusCode) else { throw JiraError.http(http.statusCode) }
+            guard (200..<300).contains(http.statusCode) else { throw jiraHttpError(http) }
             guard let data = try await readBody(bytes, maxBytes: maxResponseBytes) else { throw JiraError.responseTooLarge }
             return data
         } catch let error as URLError {

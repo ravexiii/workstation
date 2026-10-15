@@ -4,6 +4,9 @@ import Foundation
 // Тайминги — из макета «Кошечка-трудяга» (там кадр 70 мс). Единицы — макета: холст 36 × 20, край острова — y = 2
 private let workTailPeriod: TimeInterval = 1.82
 private let workTailSwing = 9.0
+// За работой кошечка раскачивается на лапках — медленнее хвоста, чтобы движения не совпадали
+private let workSwingPeriod: TimeInterval = 2.6
+private let workSwing = 4.0
 private let stillWorkTail = 6.0
 private let watchTail = -4.0
 private let earTwitchPeriod: TimeInterval = 4.9
@@ -91,6 +94,8 @@ public struct CatFrame: Equatable, Sendable {
     public let earTwitch: Double
     public let tailAngle: Double
     public let isTailPuffed: Bool
+    /** Раскачивание всей кошечки вокруг лапок, градусы: плюс — по часовой. */
+    public let swing: Double
     /** Оранжевые штрихи над головой — только при запросе разрешения. */
     public let isAlertFlash: Bool
     public let bubbleRadius: Double
@@ -100,7 +105,7 @@ public struct CatFrame: Equatable, Sendable {
         eyes: CatEyes = .open, mouth: CatMouth = .cute, isAngry: Bool = false, hasClaws: Bool = false,
         headDy: Double = 0, faceDx: Double = 0, eyesDx: Double = 0, eyesDy: Double = 0,
         earAngle: Double = 0, earTwitch: Double = 0, tailAngle: Double = watchTail, isTailPuffed: Bool = false,
-        isAlertFlash: Bool = false, bubbleRadius: Double = 0, zs: [CatZ] = []
+        swing: Double = 0, isAlertFlash: Bool = false, bubbleRadius: Double = 0, zs: [CatZ] = []
     ) {
         self.eyes = eyes
         self.mouth = mouth
@@ -114,6 +119,7 @@ public struct CatFrame: Equatable, Sendable {
         self.earTwitch = earTwitch
         self.tailAngle = tailAngle
         self.isTailPuffed = isTailPuffed
+        self.swing = swing
         self.isAlertFlash = isAlertFlash
         self.bubbleRadius = bubbleRadius
         self.zs = zs
@@ -127,7 +133,7 @@ public struct CatFrame: Equatable, Sendable {
         return CatFrame(
             eyes: eyes, mouth: mouth, isAngry: isAngry, hasClaws: hasClaws, headDy: headDy, faceDx: faceDx,
             eyesDx: eyesDx, eyesDy: eyesDy, earAngle: earAngle, earTwitch: earTwitch, tailAngle: tailAngle,
-            isTailPuffed: isTailPuffed, isAlertFlash: isAlertFlash, bubbleRadius: bubbleRadius, zs: zs
+            isTailPuffed: isTailPuffed, swing: swing, isAlertFlash: isAlertFlash, bubbleRadius: bubbleRadius, zs: zs
         )
     }
 }
@@ -161,7 +167,8 @@ public func catFrame(_ input: CatInput) -> CatFrame {
     case .working:
         return CatFrame(
             eyes: .grit, mouth: .smirk, isAngry: true, hasClaws: true, earAngle: -10,
-            tailAngle: isAnimated ? workTailSwing * wave(input.time, workTailPeriod) : stillWorkTail
+            tailAngle: isAnimated ? workTailSwing * wave(input.time, workTailPeriod) : stillWorkTail,
+            swing: isAnimated ? workSwing * wave(input.time, workSwingPeriod) : 0
         ).blinking(input.eyeOpenness)
     case .tired:
         return tired(elapsed: input.elapsed, time: input.time, isAnimated: isAnimated)

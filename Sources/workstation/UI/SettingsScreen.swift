@@ -132,7 +132,7 @@ private struct IslandSettingsCard: View {
                 Toggle(isOn: Binding(get: { model.islandSettings.isEnabled }, set: { model.saveIsland(model.islandSettings.with(isEnabled: $0)) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Показывать маскота и сводку").font(M3Font.bodyLarge)
-                        Text("У выреза камеры — маскот и счётчики; наведите курсор — Claude, почта и доска. Без выреза — полоса сверху посередине.")
+                        Text("У выреза камеры — маскот слева и счётчики справа; наведите курсор — Claude, почта и доска. Без выреза — полоса сверху посередине.")
                             .font(M3Font.bodySmall)
                             .foregroundStyle(Color(m3.onSurfaceVariant))
                     }
@@ -149,6 +149,19 @@ private struct IslandSettingsCard: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Отвечать на запросы разрешений Claude Code и Codex в острове").font(M3Font.bodyLarge)
                         Text("Разрешить, запретить или отдать в терминал. Пока остров ждёт (до минуты), терминал вопрос не показывает. Опасные команды — удержанием, длинные — только в терминале.")
+                            .font(M3Font.bodySmall)
+                            .foregroundStyle(Color(m3.onSurfaceVariant))
+                    }
+                }
+                .toggleStyle(.switch)
+                .tint(Color(m3.primary))
+                .disabled(!model.islandSettings.isEnabled)
+                Toggle(isOn: Binding(get: { model.islandSettings.yieldsNotch }, set: { model.saveIsland(model.islandSettings.with(yieldsNotch: $0)) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Уступать вырез другим программам").font(M3Font.bodyLarge)
+                        Text(model.isNotchTaken
+                            ? "Сейчас у выреза остров другой программы — WorkStation прячется и появляется только с запросами разрешений."
+                            : "Если у выреза свой остров у NotchNook, Boring Notch или похожей программы, WorkStation прячется и появляется только с запросами разрешений.")
                             .font(M3Font.bodySmall)
                             .foregroundStyle(Color(m3.onSurfaceVariant))
                     }

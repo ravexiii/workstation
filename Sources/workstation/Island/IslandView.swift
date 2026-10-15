@@ -10,8 +10,9 @@ private let contentFadeIn = Animation.easeOut(duration: 0.2).delay(0.12)
 private let twoLineHeight: CGFloat = 28
 
 /**
- * Остров: чёрная форма у верхнего края, в тонком виде — счётчики, в раскрытом — сводка или оповещение. Под ним
- * висит кошечка — посередине экрана, лапками на нижнем крае; при раскрытии она съезжает вниз вместе с краем.
+ * Остров: чёрная форма у верхнего края. В тонком виде слева от выреза — лента с задачами и письмом и кошечка (ждёт —
+ * голова внутри, работает — висит под лентой), справа — счётчики; в раскрытом — сводка или оповещение, а кошечка
+ * висит под левой частью и спускается вместе с краем.
  */
 struct IslandView: View {
     @ObservedObject var state: IslandState
@@ -28,9 +29,10 @@ struct IslandView: View {
             .fill(Color.black)
             .shadow(color: .black.opacity([.expanded, .alert, .approval].contains(state.mode) ? 0.35 : 0), radius: expandedShadowRadius, y: 4)
             content(layout)
-            MascotView(mascot: state.mascot)
+            MascotView(mascot: state.mascot, isHeadOnly: layout.isMascotInside)
                 .frame(width: catViewWidth * layout.mascotScale, height: catViewHeight * layout.mascotScale)
                 .position(catPosition(layout))
+                .opacity(layout.isMascotVisible ? 1 : 0)
                 // Щелчки по кошечке уходят окну под ней: остров — только чёрная форма
                 .allowsHitTesting(false)
         }
@@ -60,6 +62,12 @@ struct IslandView: View {
                 .frame(width: layout.accessoryFrame.width, height: layout.accessoryFrame.height)
                 .offset(x: layout.accessoryFrame.minX, y: layout.accessoryFrame.minY)
                 .transition(.opacity.animation(contentFadeIn))
+            if layout.tickerFrame != .zero {
+                IslandTickerView(model: model, isSingleLine: layout.tickerFrame.height < twoLineHeight, isReduceMotion: state.isReduceMotion)
+                    .frame(width: layout.tickerFrame.width, height: layout.tickerFrame.height)
+                    .offset(x: layout.tickerFrame.minX, y: layout.tickerFrame.minY)
+                    .transition(.opacity.animation(contentFadeIn))
+            }
         case .alert:
             if let alert = state.alert {
                 IslandAlertCard(alert: alert, model: model)

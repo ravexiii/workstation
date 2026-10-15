@@ -17,6 +17,16 @@ final class CatFrameTests: XCTestCase {
         XCTAssertLessThan(late.tailAngle, -5)
     }
 
+    func testWorkingCatSwingsOnItsPawsAndOthersHangStill() {
+        let swings = stride(from: 0.0, to: 4.0, by: 0.1).map { frame(.working, time: $0).swing }
+
+        XCTAssertGreaterThan(swings.max() ?? 0, 2)
+        XCTAssertLessThan(swings.min() ?? 0, -2)
+        XCTAssertTrue(swings.allSatisfy { abs($0) <= 6 })
+        XCTAssertEqual(frame(.idle, time: 1.0).swing, 0)
+        XCTAssertEqual(frame(.working, time: 1.0, reduceMotion: true).swing, 0)
+    }
+
     func testWatchingCatFollowsPointerWithEyesAndTurnsOnlyWhenFar() {
         let near = frame(.idle, look: CGPoint(x: 0.3, y: 0))
         let far = frame(.idle, look: CGPoint(x: 0.95, y: 0))

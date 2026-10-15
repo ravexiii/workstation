@@ -45,6 +45,8 @@ struct WorkStationCommand {
         default:
             break
         }
+        // Для scripts/package.sh — до dispatchMain: после него SwiftUI рисовать не может
+        if arguments.first == "render-icon", arguments.count == 2 { writeAppIconFile(to: arguments[1]) }
         #if DEBUG
         if arguments.first == "snapshot-window", arguments.count == 2 { DebugSnapshot.run(to: arguments[1], paths: paths) }
         if arguments.first == "snapshot-island", arguments.count == 2 { DebugIsland.snapshot(to: arguments[1]) }
@@ -104,9 +106,6 @@ struct WorkStationCommand {
             try CodexCommands.setup(arguments: Array(arguments.dropFirst()), paths: paths)
         case "codex-hook":
             CodexCommands.hook(event: arguments.dropFirst().first, paths: paths)
-        case "render-icon" where arguments.count == 2:
-            // Для scripts/package.sh: значок приложения из тех же цветов, что окно
-            try writeAppIcns(to: URL(fileURLWithPath: arguments[1]))
         case "--version", "version":
             print(appVersion)
         case "--help", "-h", "help":

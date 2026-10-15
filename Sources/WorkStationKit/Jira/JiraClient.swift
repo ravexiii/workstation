@@ -7,6 +7,8 @@ private let maxResponseBytes = 32 * 1024 * 1024
 
 public enum JiraError: LocalizedError, Equatable {
     case http(Int)
+    /** 403, но не от проверки токена: нет прав на доску или ответил прокси компании, пока поднимается VPN. */
+    case forbidden
     case network(String)
     case unexpectedResponse
     case responseTooLarge
@@ -20,6 +22,8 @@ public enum JiraError: LocalizedError, Equatable {
             return "Jira перенаправляет на другой адрес (HTTP \(code)) — проверьте ссылку на доску"
         case .http(let code):
             return "Jira ответила HTTP \(code)"
+        case .forbidden:
+            return "Jira не пускает (HTTP 403): нет прав на доску или запрос не дошёл до Jira — проверьте VPN"
         case .network(let message):
             return "Нет связи с Jira: \(message)"
         case .unexpectedResponse:
@@ -70,11 +74,23 @@ public final class JiraClient: Sendable {
         do {
             let (bytes, response) = try await session.bytes(for: request, delegate: SameServerRedirects.shared)
             guard let http = response as? HTTPURLResponse else { throw JiraError.unexpectedResponse }
-            guard (200..<300).contains(http.statusCode) else { throw JiraError.http(http.statusCode) }
+            guard (200..<300).contains(http.statusCode) else { throw jiraHttpError(http) }
             guard let data = try await readBody(bytes, maxBytes: maxResponseBytes) else { throw JiraError.responseTooLarge }
             return data
         } catch let error as URLError {
             throw JiraError.network(error.localizedDescription)
         }
     }
+}
+
+/**
+ * Токен отвергнут — 401 или 403, про который Jira сама говорит, что не пустила: неверный вход или капча
+ * (заголовки Seraph). Прочий 403 — нет прав на доску или страница прокси: токен тут ни при чём.
+ */
+func jiraHttpError(_ response: HTTPURLResponse) -> JiraError {
+    guard response.statusCode == 403 else { return .http(response.statusCode) }
+    let loginReason = response.value(forHTTPHeaderField: "X-Seraph-LoginReason") ?? ""
+    let isLoginDenied = ["AUTHENTICATED_FAILED", "AUTHENTICATION_DENIED"].contains { loginReason.contains($0) }
+        || response.value(forHTTPHeaderField: "X-Authentication-Denied-Reason") != nil
+    return isLoginDenied ? .http(403) : .forbidden
 }

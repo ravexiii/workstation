@@ -6,7 +6,7 @@ import WorkStationKit
 // Демо листает настроения раз в столько секунд
 private let demoStepInterval: TimeInterval = 4
 private let demoReportDelay: TimeInterval = 0.6
-private let snapshotSize = NSSize(width: 640, height: 360)
+private let snapshotSize = NSSize(width: islandPanelSize.width, height: islandPanelSize.height)
 // Взгляд на снимках: чуть вправо и вниз — видно и поворот, и глаза
 private let snapshotLook = CGPoint(x: 0.5, y: -0.3)
 private let catSheetScale: CGFloat = 8
@@ -69,6 +69,9 @@ enum DebugIsland {
         for mood in MascotMood.allCases {
             for (name, geometry, mode) in [("notch-compact", notched, IslandMode.compact), ("notch-expanded", notched, .expanded), ("bar-compact", external, .compact)] {
                 let state = IslandState(geometry: geometry)
+                state.tickerWidth = islandTickerContentWidth(
+                    islandTickerItems(board: model.taskBoard, newMail: model.lastNewMail, now: Date()), isSingleLine: !geometry.hasNotch
+                )
                 state.mode = mode
                 state.isEarLive = true
                 state.mood = mood
@@ -91,6 +94,9 @@ enum DebugIsland {
             let prefix = agent == .claude ? "ear" : "ear-\(agent.rawValue)"
             for (name, geometry) in [("notch", notched), ("bar", external)] {
                 let state = IslandState(geometry: geometry)
+                state.tickerWidth = islandTickerContentWidth(
+                    islandTickerItems(board: model.taskBoard, newMail: model.lastNewMail, now: Date()), isSingleLine: !geometry.hasNotch
+                )
                 state.mode = .compact
                 state.isEarLive = true
                 state.mood = mood
@@ -105,6 +111,9 @@ enum DebugIsland {
         for (kind, mood) in alerts {
             for (name, geometry) in [("notch", notched), ("bar", external)] {
                 let state = IslandState(geometry: geometry)
+                state.tickerWidth = islandTickerContentWidth(
+                    islandTickerItems(board: model.taskBoard, newMail: model.lastNewMail, now: Date()), isSingleLine: !geometry.hasNotch
+                )
                 state.mode = .alert
                 state.alert = IslandAlert(kind: kind, startedAt: 0)
                 state.mood = mood
@@ -116,6 +125,9 @@ enum DebugIsland {
         for (index, request) in demoApprovals.enumerated() {
             for (name, geometry) in [("notch", notched), ("bar", external)] {
                 let state = IslandState(geometry: geometry)
+                state.tickerWidth = islandTickerContentWidth(
+                    islandTickerItems(board: model.taskBoard, newMail: model.lastNewMail, now: Date()), isSingleLine: !geometry.hasNotch
+                )
                 state.mode = .approval
                 state.approval = PendingApproval(request: request, deadline: Date().addingTimeInterval(42))
                 state.queuedApprovals = index

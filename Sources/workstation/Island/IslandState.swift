@@ -10,6 +10,8 @@ final class IslandState: ObservableObject {
     @Published var alert: IslandAlert?
     /** Claude занят — правое ушко шире: что он делает, таймер, лимиты. */
     @Published var isEarLive = false
+    /** Ширина ленты слева от выреза под её самую длинную строку; 0 — листать нечего. */
+    @Published var tickerWidth: CGFloat = 0
     /** Запрос разрешения на карточке — первый в очереди — и сколько ещё ждут. */
     @Published var approval: PendingApproval?
     @Published var queuedApprovals = 0
@@ -28,7 +30,16 @@ final class IslandState: ObservableObject {
     }
 
     var layout: IslandLayout {
-        IslandLayout(geometry: geometry, mode: mode, isEarLive: isEarLive, approvalLines: approval.map { approvalCardLines($0.request) } ?? 1)
+        layout(mood: mood)
+    }
+
+    /** Каким станет остров с таким настроением кошечки: за работой она висит под лентой и крупнее, иначе сидит внутри. */
+    func layout(mood: MascotMood) -> IslandLayout {
+        IslandLayout(
+            geometry: geometry, mode: mode, isEarLive: isEarLive,
+            approvalLines: approval.map { approvalCardLines($0.request) } ?? 1,
+            mood: mood, tickerWidth: tickerWidth
+        )
     }
 }
 

@@ -30,9 +30,13 @@ private let leftEye = CGPoint(x: 8.6, y: 11)
 private let rightEye = CGPoint(x: 17.4, y: 11)
 private let arcSteps = 12
 
-/** Рисует кадр кошечки на холсте size (catViewWidth × catViewHeight единиц). Внешность — только здесь. */
+/**
+ * Рисует кадр кошечки на холсте size (catViewWidth × catViewHeight единиц). Внешность — только здесь.
+ * [isHeadOnly] — внутри тонкого острова: голова в каске, без лапок и хвоста.
+ */
 struct CatPainter {
     let frame: CatFrame
+    var isHeadOnly = false
 
     func draw(in context: GraphicsContext, size: CGSize) {
         let scale = size.width / catViewWidth
@@ -40,8 +44,14 @@ struct CatPainter {
         var ctx = context
         ctx.scaleBy(x: scale, y: scale)
         ctx.translateBy(x: -catViewMinX, y: -catViewMinY)
-        drawTail(ctx)
-        drawArms(ctx)
+        // Раскачивается вокруг лапок: они держатся за край и остаются на месте
+        ctx.translateBy(x: catAnchorUnit.x, y: catAnchorUnit.y)
+        ctx.rotate(by: .degrees(frame.swing))
+        ctx.translateBy(x: -catAnchorUnit.x, y: -catAnchorUnit.y)
+        if !isHeadOnly {
+            drawTail(ctx)
+            drawArms(ctx)
+        }
         var head = ctx
         head.translateBy(x: 0, y: frame.headDy)
         drawHead(head)
@@ -52,7 +62,7 @@ struct CatPainter {
         drawEar(head, at: CGPoint(x: 9, y: 3.3), angle: -22 + frame.earAngle, isGinger: true)
         drawEar(head, at: CGPoint(x: 17, y: 3.3), angle: 22 - frame.earAngle + frame.earTwitch, isGinger: false)
         if frame.isAlertFlash { drawAlert(head) }
-        drawPaws(ctx)
+        if !isHeadOnly { drawPaws(ctx) }
         drawZs(ctx)
     }
 

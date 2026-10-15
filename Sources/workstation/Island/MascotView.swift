@@ -18,12 +18,15 @@ final class MascotModel: ObservableObject {
 /** Рисует готовый кадр; кадры считает MascotEngine, как выглядит кошечка — CatPainter. */
 struct MascotView: View {
     @ObservedObject var mascot: MascotModel
+    /** Внутри тонкого острова — только голова. */
+    var isHeadOnly = false
 
     var body: some View {
         // Кадр — значением в замыкании: замыкание новое, и Canvas точно перерисуется
         let frame = mascot.frame
+        let isHeadOnly = isHeadOnly
         Canvas { context, size in
-            CatPainter(frame: frame).draw(in: context, size: size)
+            CatPainter(frame: frame, isHeadOnly: isHeadOnly).draw(in: context, size: size)
         }
     }
 }

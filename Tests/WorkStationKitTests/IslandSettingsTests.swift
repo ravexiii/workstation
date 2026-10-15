@@ -49,6 +49,18 @@ final class IslandSettingsTests: XCTestCase {
         XCTAssertEqual(quiet.with(alert: .newMail, isOn: true), .standard)
     }
 
+    func testYieldsNotchToOtherAppsByDefaultAndCanBeTurnedOff() throws {
+        XCTAssertTrue(IslandSettings.standard.yieldsNotch)
+
+        try saveIslandSettings(IslandSettings.standard.with(yieldsNotch: false), paths: paths)
+
+        XCTAssertFalse(loadIslandSettings(paths: paths).yieldsNotch)
+        XCTAssertEqual(loadIslandSettings(paths: paths).with(yieldsNotch: true), .standard)
+        // Файл прежней версии — без этой настройки
+        try Data(#"{"isEnabled": true, "display": "notch"}"#.utf8).write(to: paths.islandSettingsFile)
+        XCTAssertTrue(loadIslandSettings(paths: paths).yieldsNotch)
+    }
+
     func testAnswersPermissionsFromIslandByDefaultAndCanBeTurnedOff() throws {
         XCTAssertTrue(IslandSettings.standard.answersPermissions)
 

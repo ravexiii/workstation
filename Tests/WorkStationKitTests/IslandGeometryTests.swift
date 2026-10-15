@@ -2,6 +2,15 @@ import CoreGraphics
 import XCTest
 @testable import WorkStationKit
 
+// Кошечка в единицах макета от точки лапок (13, 2): лапки с подушечками — по 15,7 в стороны; голова с усами — по 11,7
+// в стороны, кончики ушек — на 2 выше, подбородок — на 15,8 ниже
+private let catPawHalfSpan: CGFloat = 15.7
+private let catHeadHalfWidth: CGFloat = 11.7
+private let catAnchorToEarTips: CGFloat = 2
+private let catAnchorToChin: CGFloat = 15.8
+// Лента под строку средней длины: «PAY-1301» и «Чек при частичной выдаче»
+private let ticker: CGFloat = 120
+
 final class IslandGeometryTests: XCTestCase {
     // MacBook Pro 16" в разрешении по умолчанию: экран 1728 pt, вырез 185 × 38
     private let notched = IslandGeometry(screenWidth: 1728, safeAreaTop: 38, auxiliaryLeftWidth: 771.5, auxiliaryRightWidth: 771.5, menuBarHeight: 38)
@@ -40,14 +49,17 @@ final class IslandGeometryTests: XCTestCase {
         XCTAssertEqual(layout.size, CGSize(width: 185, height: 38))
     }
 
-    func testCompactIslandGrowsOnlyToTheRightLeavingAppMenusFree() {
+    func testCompactIslandTakesOnlyWhatCatNeedsLeftOfNotch() {
         let layout = IslandLayout(geometry: notched, mode: .compact)
+        let working = IslandLayout(geometry: notched, mode: .compact, mood: .working)
         let frame = layout.frame(centerX: 864, top: 1117)
 
         XCTAssertTrue(layout.isVisible)
         XCTAssertEqual(layout.size.height, 38)
-        // Слева от выреза — меню приложения: остров начинается ровно у левого края выреза
-        XCTAssertEqual(frame.minX, 864 - 185 / 2)
+        // Слева от выреза — меню приложения: без ленты крыло — только под голову кошечки, а висит она под вырезом
+        XCTAssertEqual(frame.minX, 864 - 185 / 2 - layout.leftWingWidth, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(layout.leftWingWidth, 60)
+        XCTAssertEqual(working.leftWingWidth, 0)
         XCTAssertGreaterThan(frame.maxX, 864 + 185 / 2)
         // Под камерой ничего не рисуем: счётчики — правее выреза
         XCTAssertGreaterThanOrEqual(layout.accessoryFrame.minX, 185)
@@ -60,9 +72,11 @@ final class IslandGeometryTests: XCTestCase {
         let liveBar = IslandLayout(geometry: external, mode: .compact, isEarLive: true)
 
         XCTAssertGreaterThan(live.size.width, quiet.size.width + 80)
-        XCTAssertEqual(live.frame(centerX: 864, top: 1117).minX, 864 - 185 / 2)
+        XCTAssertEqual(live.frame(centerX: 864, top: 1117).minX + live.leftWingWidth, 864 - 185 / 2, accuracy: 0.001)
         XCTAssertGreaterThan(live.accessoryFrame.width, 150)
-        XCTAssertEqual(live.mascotScreenCenter(centerX: 864, top: 1117).x, 864)
+        // Ушко растёт вправо, а кошечка остаётся на месте — слева от выреза
+        XCTAssertEqual(live.mascotScreenCenter(centerX: 864, top: 1117).x, quiet.mascotScreenCenter(centerX: 864, top: 1117).x)
+        XCTAssertLessThan(live.mascotScreenCenter(centerX: 864, top: 1117).x, 864 - 185 / 2)
         XCTAssertGreaterThan(liveBar.size.width, IslandLayout(geometry: external, mode: .compact).size.width)
         XCTAssertEqual(liveBar.frame(centerX: 960, top: 1080).midX, 960)
         // Раскрытому острову всё равно
@@ -83,16 +97,132 @@ final class IslandGeometryTests: XCTestCase {
         XCTAssertFalse(isIslandEarLive(nil, now: now))
     }
 
-    func testCatHangsUnderNotchInScreenCenter() {
-        let layout = IslandLayout(geometry: notched, mode: .compact)
+    func testWorkingCatWithoutTickerHangsRightUnderNotch() {
+        let layout = IslandLayout(geometry: notched, mode: .compact, mood: .working)
         let frame = layout.frame(centerX: 864, top: 1117)
         let eyes = layout.mascotScreenCenter(centerX: 864, top: 1117)
 
-        XCTAssertEqual(frame.minX + layout.mascotAnchor.x, 864)
+        XCTAssertTrue(layout.isMascotVisible)
+        XCTAssertFalse(layout.isMascotInside)
+        // Слева ничего — вырез у левого края острова, кошечка держится за его нижний край посередине экрана
+        XCTAssertEqual(frame.minX, 864 - 185 / 2, accuracy: 0.001)
         XCTAssertEqual(layout.mascotAnchor.y, layout.size.height)
-        XCTAssertEqual(eyes.x, 864)
+        XCTAssertEqual(eyes.x, 864, accuracy: 0.001)
         XCTAssertLessThan(eyes.y, frame.minY)
-        XCTAssertGreaterThan(layout.mascotScale, 1)
+    }
+
+    func testWorkingCatHangsUnderTickerRightAtTheNotch() {
+        let layout = IslandLayout(geometry: notched, mode: .compact, mood: .working, tickerWidth: ticker)
+        let short = IslandLayout(geometry: notched, mode: .compact, mood: .working, tickerWidth: 50)
+        let frame = layout.frame(centerX: 864, top: 1117)
+
+        // Крыло — ровно под ленту, ни точки лишнего чёрного; вырез — посередине экрана
+        XCTAssertEqual(layout.leftWingWidth, layout.tickerFrame.maxX + 4, accuracy: 0.001)
+        XCTAssertEqual(frame.minX + layout.leftWingWidth, 864 - 185 / 2, accuracy: 0.001)
+        // Висит под правым краем ленты, у самого выреза
+        XCTAssertEqual(layout.mascotAnchor.y, 38)
+        XCTAssertEqual(layout.mascotAnchor.x + catPawHalfSpan * layout.mascotScale, layout.tickerFrame.maxX, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(layout.mascotAnchor.x - catPawHalfSpan * layout.mascotScale, 0)
+        // Лента короче размаха лапок — крыло не раздувается, правой лапкой кошечка держится за край выреза
+        XCTAssertEqual(short.leftWingWidth, short.tickerFrame.maxX + 4, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(short.mascotAnchor.x - catPawHalfSpan * short.mascotScale, 0)
+        XCTAssertLessThanOrEqual(short.mascotAnchor.x + catPawHalfSpan * short.mascotScale, short.leftWingWidth + 185)
+    }
+
+    func testWorkingCatGrowsAndAskingCatToo() {
+        let resting = IslandLayout(geometry: notched, mode: .compact)
+        let working = IslandLayout(geometry: notched, mode: .compact, mood: .working)
+        let asking = IslandLayout(geometry: notched, mode: .compact, mood: .attention)
+
+        XCTAssertGreaterThan(working.mascotScale, resting.mascotScale)
+        XCTAssertEqual(asking.mascotScale, working.mascotScale)
+        XCTAssertEqual(asking.mascotAnchor, working.mascotAnchor)
+    }
+
+    func testWaitingCatClimbsInsideTheIslandNextToNotch() {
+        for (geometry, notchWidth) in [(notched, CGFloat(185)), (external, 0)] {
+            for mood in [MascotMood.idle, .finished, .newMail, .problem, .tired] {
+                let layout = IslandLayout(geometry: geometry, mode: .compact, mood: mood, tickerWidth: ticker)
+                let bar = geometry.barHeight
+
+                XCTAssertTrue(layout.isMascotInside, "\(mood)")
+                XCTAssertTrue(layout.isMascotVisible, "\(mood)")
+                // Вся голова — в полосе: ниже строки меню ничего
+                XCTAssertGreaterThanOrEqual(layout.mascotAnchor.y - catAnchorToEarTips * layout.mascotScale, 0, "\(mood)")
+                XCTAssertLessThanOrEqual(layout.mascotAnchor.y + catAnchorToChin * layout.mascotScale, bar, "\(mood)")
+                // Между лентой и вырезом (без выреза — и счётчиками)
+                XCTAssertGreaterThanOrEqual(layout.mascotAnchor.x - catHeadHalfWidth * layout.mascotScale, layout.tickerFrame.maxX, "\(mood)")
+                XCTAssertLessThanOrEqual(layout.mascotAnchor.x + catHeadHalfWidth * layout.mascotScale, layout.leftWingWidth, "\(mood)")
+                XCTAssertGreaterThanOrEqual(layout.accessoryFrame.minX, layout.leftWingWidth + notchWidth, "\(mood)")
+            }
+        }
+    }
+
+    func testTickerFitsItsTextHugsTheNotchAndStaysWhileCatSleeps() {
+        let working = IslandLayout(geometry: notched, mode: .compact, mood: .working, tickerWidth: ticker)
+        let quiet = IslandLayout(geometry: notched, mode: .compact, mood: .working)
+
+        XCTAssertEqual(working.tickerFrame.width, ticker)
+        XCTAssertEqual(working.tickerFrame.height, 38)
+        XCTAssertEqual(quiet.tickerFrame, .zero)
+        // Очень длинная строка — лента не шире предела, дальше текст обрезается
+        let long = IslandLayout(geometry: notched, mode: .compact, tickerWidth: 900)
+        XCTAssertLessThanOrEqual(long.tickerFrame.width, 150)
+        // Уснула — лента остаётся, кошечка дремлет рядом с ней
+        let asleep = IslandLayout(geometry: notched, mode: .compact, mood: .sleeping, tickerWidth: ticker)
+        XCTAssertEqual(asleep.tickerFrame.width, ticker)
+        XCTAssertTrue(asleep.isMascotVisible)
+        XCTAssertGreaterThanOrEqual(asleep.mascotAnchor.x - catHeadHalfWidth * asleep.mascotScale, asleep.tickerFrame.maxX)
+        // У раскрытого острова ленты нет — там сводка
+        XCTAssertEqual(IslandLayout(geometry: notched, mode: .expanded, tickerWidth: ticker).tickerFrame, .zero)
+    }
+
+    func testEveryIslandFitsItsPanel() {
+        // Панель — по центру верха экрана; тонкий остров с работающей кошечкой и живым ушком — шире всех
+        let wideNotch = IslandGeometry(screenWidth: 1728, safeAreaTop: 38, auxiliaryLeftWidth: 750, auxiliaryRightWidth: 750, menuBarHeight: 38)
+        for geometry in [notched, wideNotch, external] {
+            for mode in [IslandMode.compact, .expanded, .alert, .approval] {
+                for mood in [MascotMood.working, .idle] {
+                    let layout = IslandLayout(geometry: geometry, mode: mode, isEarLive: true, approvalLines: 8, mood: mood, tickerWidth: ticker)
+                    let frame = layout.frame(centerX: islandPanelSize.width / 2, top: islandPanelSize.height)
+
+                    XCTAssertGreaterThanOrEqual(frame.minX, 0, "\(mode) \(mood)")
+                    XCTAssertLessThanOrEqual(frame.maxX, islandPanelSize.width, "\(mode) \(mood)")
+                }
+            }
+        }
+    }
+
+    func testSleepingCatDozesInsideTheIslandWithRoomForItsZs() {
+        // «z» всплывают справа от головы, до 31 единицы макета (от точки лапок — 18), голова во сне опущена на 1,4
+        let zReach: CGFloat = 18
+        let headDrop: CGFloat = 1.4
+        for geometry in [notched, external] {
+            let awake = IslandLayout(geometry: geometry, mode: .compact)
+            let asleep = IslandLayout(geometry: geometry, mode: .compact, mood: .sleeping)
+
+            XCTAssertTrue(asleep.isMascotVisible)
+            XCTAssertTrue(asleep.isMascotInside)
+            XCTAssertEqual(asleep.mascotScale, awake.mascotScale)
+            XCTAssertEqual(asleep.mascotAnchor, awake.mascotAnchor)
+            // Опущенная во сне голова — всё ещё в полосе, «z» — в крыле, а не под вырезом
+            XCTAssertLessThanOrEqual(asleep.mascotAnchor.y + (catAnchorToChin + headDrop) * asleep.mascotScale, geometry.barHeight)
+            XCTAssertLessThanOrEqual(asleep.mascotAnchor.x + zReach * asleep.mascotScale, asleep.leftWingWidth)
+            XCTAssertGreaterThan(asleep.leftWingWidth, awake.leftWingWidth)
+        }
+    }
+
+    func testCatRidesLeftPartOfOpenCardsAndIsBiggestThere() {
+        let working = IslandLayout(geometry: notched, mode: .compact, mood: .working)
+        for mode in [IslandMode.expanded, .alert, .approval] {
+            let layout = IslandLayout(geometry: notched, mode: mode, mood: .sleeping)
+
+            XCTAssertTrue(layout.isMascotVisible, "\(mode)")
+            XCTAssertEqual(layout.mascotAnchor.y, layout.size.height, "\(mode)")
+            XCTAssertLessThan(layout.mascotAnchor.x, layout.size.width / 2, "\(mode)")
+            XCTAssertGreaterThanOrEqual(layout.mascotAnchor.x - catPawHalfSpan * layout.mascotScale, 0, "\(mode)")
+            XCTAssertGreaterThanOrEqual(layout.mascotScale, working.mascotScale, "\(mode)")
+        }
     }
 
     func testExpandedIslandShowsSummaryBelowTheNotch() {
@@ -109,12 +239,13 @@ final class IslandGeometryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(layout.mascotScale, compact.mascotScale)
     }
 
-    func testBarWithoutNotchHangsCatBelowCounters() {
-        let layout = IslandLayout(geometry: external, mode: .compact)
+    func testBarWithoutNotchHangsWorkingCatFromItsLeftPart() {
+        let layout = IslandLayout(geometry: external, mode: .compact, mood: .working)
 
         XCTAssertEqual(layout.size.height, 24)
-        XCTAssertEqual(layout.mascotAnchor, CGPoint(x: layout.size.width / 2, y: 24))
-        XCTAssertGreaterThanOrEqual(layout.accessoryFrame.minX, 0)
+        XCTAssertEqual(layout.mascotAnchor.y, 24)
+        XCTAssertGreaterThanOrEqual(layout.mascotAnchor.x - catPawHalfSpan * layout.mascotScale, 0)
+        XCTAssertLessThanOrEqual(layout.mascotAnchor.x + catPawHalfSpan * layout.mascotScale, layout.size.width)
         XCTAssertLessThanOrEqual(layout.accessoryFrame.maxX, layout.size.width)
         // Без выреза полоса не должна перехватывать щелчки по окну прямо под строкой меню
         XCTAssertEqual(layout.hoverMargin, 0)
@@ -128,7 +259,9 @@ final class IslandGeometryTests: XCTestCase {
 
         XCTAssertEqual(frame.midX, 864)
         XCTAssertEqual(frame.maxY, 1117)
-        XCTAssertEqual(mascot.x, 864)
+        // Кошечка держится за левую часть раскрытого острова
+        XCTAssertLessThan(mascot.x, 864)
+        XCTAssertGreaterThan(mascot.x, frame.minX)
         XCTAssertLessThan(mascot.y, frame.minY)
         XCTAssertTrue(layout.hoverFrame(centerX: 864, top: 1117).contains(frame))
         XCTAssertEqual(IslandLayout(geometry: notched, mode: .hidden).frame(centerX: 864, top: 1117).midX, 864)

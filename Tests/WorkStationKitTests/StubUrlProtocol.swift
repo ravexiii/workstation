@@ -5,6 +5,8 @@ final class StubUrlProtocol: URLProtocol {
     static var handler: ((URLRequest) throws -> (status: Int, body: Data))?
     /** Куда перенаправить запрос (ответ 302 с Location); nil — отвечает handler. */
     static var redirect: ((URLRequest) -> URL?)?
+    /** Заголовки ответа handler; nil — без заголовков. */
+    static var headers: [String: String]?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -31,7 +33,7 @@ final class StubUrlProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: error)
             return
         }
-        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: Self.headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
