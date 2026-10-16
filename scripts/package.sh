@@ -20,11 +20,15 @@ lipo -create -output "$binary" "$@"
 version=$("$binary" --version)
 out="dist/$version"
 app="$out/WorkStation/WorkStation.app"
+# MIT: текст лицензии идёт с каждой копией — и в архиве, и внутри приложения (в ~/Applications ставится только оно)
+copyright=$(grep -m1 '^Copyright' LICENSE | sed 's/^Copyright (c) /© /')
 
 rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/workstation"
 "$binary" render-icon "$app/Contents/Resources/AppIcon.icns"
+# До подписи: всё, что положено в приложение после неё, подпись ломает
+cp LICENSE "$app/Contents/Resources/LICENSE"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -41,12 +45,14 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>$copyright · лицензия MIT</string>
 </dict>
 </plist>
 PLIST
 codesign --force --sign - --identifier local.workstation "$app"
 # Главная репозитория — с картинками из docs/images; в архив — текстовое руководство
 cp docs/GUIDE.md "$out/WorkStation/README.md"
+cp LICENSE "$out/WorkStation/LICENSE"
 (cd "$out/WorkStation" && find WorkStation.app -type f | sort | xargs shasum -a 256 > SHA256SUMS)
 (cd "$out" && ditto -c -k --keepParent WorkStation WorkStation.zip && shasum -a 256 WorkStation.zip > WorkStation.zip.sha256)
 echo "$out/WorkStation.zip"
