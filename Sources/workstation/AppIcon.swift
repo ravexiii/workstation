@@ -32,16 +32,14 @@ private struct AppIconView: View {
                 x: paws.x - (catAnchorUnit.x - catViewMinX) * catScale,
                 y: paws.y - (catAnchorUnit.y - catViewMinY) * catScale
             )
-            CatPainter(frame: iconFrame).draw(in: cat, size: CGSize(width: catViewWidth * catScale, height: catViewHeight * catScale))
+            CatPainter(frame: appIconCatFrame).draw(in: cat, size: CGSize(width: catViewWidth * catScale, height: catViewHeight * catScale))
         }
         .frame(width: iconGrid, height: iconGrid)
     }
-
-    /** Кошечка за работой, неподвижная: прищур, каска и коготки. */
-    private var iconFrame: CatFrame {
-        catFrame(CatInput(mood: .working, elapsed: 0, time: 0, look: .zero, eyeOpenness: 1, isReduceMotion: true))
-    }
 }
+
+/** Кошечка за работой, неподвижная: прищур, каска и коготки. Она же — в строке меню. */
+let appIconCatFrame = catFrame(CatInput(mood: .working, elapsed: 0, time: 0, look: .zero, eyeOpenness: 1, isReduceMotion: true))
 
 /** PNG значка стороной [size] точек. SwiftUI рисует только на главном потоке. */
 @MainActor

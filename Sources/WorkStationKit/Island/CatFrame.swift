@@ -127,6 +127,9 @@ public struct CatFrame: Equatable, Sendable {
 
     public static let resting = CatFrame()
 
+    /** Переполошилась от запроса — неподвижно, но со штрихами над каской: значок в строке меню, когда нужно войти. */
+    public static let alarmed = CatFrame(eyes: .wide, mouth: .o, headDy: -0.8, earAngle: 8, tailAngle: -14, isTailPuffed: true, isAlertFlash: true)
+
     /** Тот же кадр с моргнувшими глазами: [openness] из MascotPose.eyeOpenness. */
     func blinking(_ openness: Double) -> CatFrame {
         let eyes = openness < closedBelow ? CatEyes.closed : (openness < halfBelow ? .half : self.eyes)

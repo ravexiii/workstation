@@ -73,6 +73,16 @@ final class CatFrameTests: XCTestCase {
         XCTAssertEqual(resting.headDy, -0.8)
     }
 
+    func testAlarmedCatIsStillAttentionWithAlertStrokes() {
+        let still = frame(.attention, reduceMotion: true)
+
+        // Для значка в строке меню: неподвижная, но штрихи над каской — сразу видно, что нужно войти
+        XCTAssertEqual(CatFrame.alarmed, CatFrame(
+            eyes: still.eyes, mouth: still.mouth, headDy: still.headDy, earAngle: still.earAngle,
+            tailAngle: still.tailAngle, isTailPuffed: still.isTailPuffed, isAlertFlash: true
+        ))
+    }
+
     func testTiredCatNodsOff() {
         let drowsy = frame(.tired, elapsed: 0.5)
         let nodding = frame(.tired, elapsed: 2.0)

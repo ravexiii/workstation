@@ -13,6 +13,9 @@ private let catSheetScale: CGFloat = 8
 // Момент для снимка: прыжок со штрихами, кивок, подскок от письма
 private let snapshotElapsed: [MascotMood: TimeInterval] = [.attention: 0.1, .tired: 2.0, .newMail: 0.15]
 private let wallpaper = Color(red: 0.36, green: 0.42, blue: 0.52)
+// Полоска строки меню для снимка значка: рядом системный символ — сравнить размер
+private let menuBarStrip = NSSize(width: 120, height: 24)
+private let menuBarScale: CGFloat = 4
 
 /**
  * Только в отладочной сборке. `snapshot-island <папка>` — остров в PNG для каждого настроения: тонкий и раскрытый,
@@ -137,7 +140,33 @@ enum DebugIsland {
                 try png.write(to: directory.appendingPathComponent("approval-\(index)-\(name).png"))
             }
         }
+        try renderMenuBarIcons(to: directory)
         print("Готово: \(directory.path)")
+    }
+
+    /** Значок в строке меню — обычный и «нужно войти», на светлой и тёмной строке, крупно. */
+    @MainActor
+    private static func renderMenuBarIcons(to directory: URL) throws {
+        for needsAttention in [false, true] {
+            for isDark in [false, true] {
+                let strip = HStack(spacing: 12) {
+                    Image(systemName: "wifi")
+                    Image(nsImage: menuBarIcon(needsAttention: needsAttention))
+                    Image(systemName: "battery.75percent")
+                }
+                .font(.system(size: 14))
+                .foregroundStyle(isDark ? Color.white : Color.black)
+                .frame(width: menuBarStrip.width, height: menuBarStrip.height)
+                .background(isDark ? Color(white: 0.16) : Color(white: 0.93))
+                let renderer = ImageRenderer(content: strip)
+                renderer.scale = menuBarScale
+                guard let image = renderer.cgImage, let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                    throw RenderError.pngEncodingFailed
+                }
+                let name = "menubar-\(needsAttention ? "attention" : "normal")-\(isDark ? "dark" : "light").png"
+                try png.write(to: directory.appendingPathComponent(name))
+            }
+        }
     }
 
     @MainActor

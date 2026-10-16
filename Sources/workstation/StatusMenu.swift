@@ -1,9 +1,6 @@
 import AppKit
 import WorkStationKit
 
-private let normalSymbol = "list.bullet.rectangle.portrait"
-private let attentionSymbol = "exclamationmark.triangle.fill"
-
 /**
  * Связь меню с циклом обновления доски: «Обновить сейчас» и новый токен — без перезапуска. Токен цикл берёт отсюда,
  * а не из связки ключей на каждом круге: если macOS начнёт спрашивать доступ, она спрашивала бы каждые 30 с.
@@ -42,13 +39,17 @@ final class BoardControl: @unchecked Sendable {
 
 /**
  * Значок WorkStation в строке меню: что с доской и почтой, окно WorkStation, скрыть доску, обновить, выключить.
- * Когда нужен вход в почту или новый токен, значок становится восклицательным знаком.
+ * Значок — кошечка за работой; когда нужен вход в почту или новый токен, она переполошится.
  */
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
     private let model: AppModel
     private let window: MainWindow
-    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    // Кошечка шире квадрата строки меню — ширина по значку
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    // Рисуются один раз: статус меняется на каждом обновлении доски
+    private let normalIcon = menuBarIcon(needsAttention: false)
+    private let attentionIcon = menuBarIcon(needsAttention: true)
 
     init(model: AppModel, window: MainWindow) {
         self.model = model
@@ -58,6 +59,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
         menu.delegate = self
         statusItem.menu = menu
+        statusItem.button?.setAccessibilityLabel("WorkStation")
         model.onStatusChange = { [weak self] in self?.updateIcon() }
         updateIcon()
     }
@@ -107,8 +109,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     private func updateIcon() {
-        let symbol = model.status.needsAttention ? attentionSymbol : normalSymbol
-        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "WorkStation")
+        statusItem.button?.image = model.status.needsAttention ? attentionIcon : normalIcon
         statusItem.button?.toolTip = model.status.needsAttention ? "WorkStation: нужно войти — откройте меню" : "WorkStation"
     }
 
