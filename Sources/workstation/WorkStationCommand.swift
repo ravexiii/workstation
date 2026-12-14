@@ -1,7 +1,7 @@
 import AppKit
 import WorkStationKit
 
-let appVersion = "2.3.0"
+let appVersion = "2.3.2"
 
 private let usage = """
     WorkStation \(appVersion) — доска Jira, почта Exchange, Claude Code и Codex в окне на Mac и на USB-дисплее.

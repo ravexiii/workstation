@@ -1,7 +1,5 @@
 import Foundation
 
-private let quarantineAttribute = "com.apple.quarantine"
-
 public enum AppInstallerError: LocalizedError {
     case notAnApp(String)
     case cannotReplace(String)
@@ -16,8 +14,7 @@ public enum AppInstallerError: LocalizedError {
 
 /**
  * Ставит приложение в ~/Applications (без прав администратора): копия во временную папку рядом, потом подмена —
- * в Finder не появится полупустое приложение, а при сбое прежнее остаётся на месте. Карантин с копии снимается:
- * человек уже сам открыл это приложение, а launchd с карантином может молча не запустить агент.
+ * в Finder не появится полупустое приложение, а при сбое прежнее остаётся на месте.
  */
 public struct AppInstaller: Sendable {
     private let paths: AppPaths
@@ -54,7 +51,6 @@ public struct AppInstaller: Sendable {
         try? fileManager.removeItem(at: fresh)
         try? fileManager.removeItem(at: previous)
         try fileManager.copyItem(at: source, to: fresh)
-        removeQuarantine(fresh)
         if fileManager.fileExists(atPath: target.path) {
             try fileManager.moveItem(at: target, to: previous)
         }
@@ -70,13 +66,5 @@ public struct AppInstaller: Sendable {
 
     public func uninstall() {
         try? FileManager.default.removeItem(at: paths.installedApp)
-    }
-
-    private func removeQuarantine(_ app: URL) {
-        removexattr(app.path, quarantineAttribute, XATTR_NOFOLLOW)
-        let items = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)
-        while let item = items?.nextObject() as? URL {
-            removexattr(item.path, quarantineAttribute, XATTR_NOFOLLOW)
-        }
     }
 }

@@ -148,7 +148,7 @@ private struct IslandSettingsCard: View {
                 Toggle(isOn: Binding(get: { model.islandSettings.answersPermissions }, set: { model.saveIsland(model.islandSettings.with(answersPermissions: $0)) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Отвечать на запросы разрешений Claude Code и Codex в острове").font(M3Font.bodyLarge)
-                        Text("Разрешить, запретить или отдать в терминал. Пока остров ждёт (до минуты), терминал вопрос не показывает. Опасные команды — удержанием, длинные — только в терминале.")
+                        Text("На ответ в острове есть минута. Длинный запрос пролистайте до конца и удерживайте «Разрешить». Если часть данных недоступна, верните его в Codex или Claude и ответьте в исходной сессии. Для опасных команд удерживайте кнопку.")
                             .font(M3Font.bodySmall)
                             .foregroundStyle(Color(m3.onSurfaceVariant))
                     }

@@ -51,6 +51,8 @@ public struct ApprovalRequest: Codable, Equatable, Identifiable, Sendable {
     public let detail: String
     /** На карточке видно всё, что сделает вызов, без скрытых символов: только тогда остров может разрешить. */
     public let isComplete: Bool
+    /// Полный текст доступен по страницам. Старые хуки не передают этот признак.
+    public let canPage: Bool?
     public let project: String?
     /** Правило, которое добавит «Всегда», и куда; nil — «Всегда» не предлагаем. */
     public let alwaysRule: String?
@@ -63,13 +65,14 @@ public struct ApprovalRequest: Codable, Equatable, Identifiable, Sendable {
 
     public init(
         id: String, tool: String, detail: String, isComplete: Bool, project: String?,
-        alwaysRule: String? = nil, risk: String? = nil, change: String? = nil, summary: String? = nil, agent: AgentKind? = nil
+        alwaysRule: String? = nil, risk: String? = nil, change: String? = nil, summary: String? = nil, agent: AgentKind? = nil, canPage: Bool? = nil
     ) {
         self.id = id
         self.agent = agent
         self.tool = tool
         self.detail = detail
         self.isComplete = isComplete
+        self.canPage = canPage
         self.project = project
         self.alwaysRule = alwaysRule
         self.risk = risk
@@ -99,7 +102,8 @@ public struct ApprovalRequest: Codable, Equatable, Identifiable, Sendable {
             risk: risk.map { displaySafe($0, maxLength: 60) },
             change: change.map { displaySafe($0, maxLength: 20) },
             summary: summary.map { displaySafe($0, maxLength: 80) },
-            agent: agent
+            agent: agent,
+            canPage: canPage == true && !fits && visible.isExact && visible.text.count <= maxDetailLength && !hasLookalikeHost(detail) ? true : nil
         )
     }
 }
@@ -144,7 +148,8 @@ public func approvalRequest(
         risk: approvalRisk(tool: rawTool, input: input, projectDirectory: cwd),
         change: changeSize(tool: rawTool, input: input),
         summary: toolAction(payload).map { displaySafe($0, maxLength: 80) },
-        agent: agent
+        agent: agent,
+        canPage: !fits && shown.isWhole && visible.isExact && visible.text.count <= maxDetailLength && !hasLookalikeHost(shown.text) ? true : nil
     )
 }
 

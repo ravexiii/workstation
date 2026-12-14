@@ -59,7 +59,7 @@ struct IslandAlertCard: View {
 
     private var hint: String {
         switch alert.kind {
-        case .permission: return "Ответьте в терминале · щелчок — скрыть"
+        case .permission: return "Ответьте в исходной сессии · щелчок — скрыть"
         case .finished: return "Щелчок — скрыть"
         case .newMail: return model.isMailConnected ? "Щелчок — открыть почту" : "Щелчок — скрыть"
         }

@@ -1,8 +1,4 @@
 #!/bin/sh
-# Собирает WorkStation.app для коллег: универсальная программа (Apple Silicon и Intel), значок, руководство и SHA-256.
-# Подписи Apple нет — подпись ad-hoc; скачанное браузером macOS откроет только с подтверждением, скачанное curl — сразу
-# (см. README). Архив всегда WorkStation.zip с папкой WorkStation: ссылка на последний релиз и команда установки
-# не меняются от версии к версии; версии лежат в dist/<версия>.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -20,10 +16,11 @@ lipo -create -output "$binary" "$@"
 version=$("$binary" --version)
 out="dist/$version"
 app="$out/WorkStation/WorkStation.app"
-# MIT: текст лицензии идёт с каждой копией — и в архиве, и внутри приложения (в ~/Applications ставится только оно)
+# MIT: текст лицензии идёт с каждой копией — и на образе, и внутри приложения (в ~/Applications ставится только оно)
 copyright=$(grep -m1 '^Copyright' LICENSE | sed 's/^Copyright (c) /© /')
 
-rm -rf "$out"
+mkdir -p "$out"
+rm -rf "$out/WorkStation"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/workstation"
 "$binary" render-icon "$app/Contents/Resources/AppIcon.icns"
@@ -50,10 +47,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 codesign --force --sign - --identifier local.workstation "$app"
-# Главная репозитория — с картинками из docs/images; в архив — текстовое руководство
+codesign --verify --strict "$app"
 cp docs/GUIDE.md "$out/WorkStation/README.md"
 cp LICENSE "$out/WorkStation/LICENSE"
-(cd "$out/WorkStation" && find WorkStation.app -type f | sort | xargs shasum -a 256 > SHA256SUMS)
-(cd "$out" && ditto -c -k --keepParent WorkStation WorkStation.zip && shasum -a 256 WorkStation.zip > WorkStation.zip.sha256)
-echo "$out/WorkStation.zip"
-cat "$out/WorkStation.zip.sha256"
+cd "$out"
+hdiutil create -ov -volname WorkStation -srcfolder WorkStation -format UDZO WorkStation.dmg
+hdiutil verify WorkStation.dmg
+shasum -a 256 WorkStation.dmg > WorkStation.dmg.sha256
+cat WorkStation.dmg.sha256

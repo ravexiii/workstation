@@ -78,6 +78,7 @@ struct IslandView: View {
         case .approval:
             if let approval = state.approval {
                 IslandApprovalCard(item: approval, queued: state.queuedApprovals) { actions.answer(approval.id, $0) }
+                    .id(approval.id)
                     .frame(width: layout.accessoryFrame.width, height: layout.accessoryFrame.height)
                     .offset(x: layout.accessoryFrame.minX, y: layout.accessoryFrame.minY)
                     .transition(.opacity.animation(contentFadeIn))

@@ -15,7 +15,7 @@ private let holdDuration: Double = 1.2
 
 /**
  * Запрос разрешения Claude Code или Codex с кнопками. Разрешить можно только то, что видно целиком; опасное — удержанием;
- * «Всегда» показывает правило, которое добавится. «В терминале» отдаёт вопрос туда сразу.
+ * «Всегда» показывает правило, которое добавится. Запрос можно вернуть агенту.
  */
 struct IslandApprovalCard: View {
     let item: PendingApproval
@@ -23,9 +23,12 @@ struct IslandApprovalCard: View {
     let answer: (ApprovalDecision) -> Void
     @State private var isArmed = false
 
+    @State private var page = 0
     private var request: ApprovalRequest { item.request }
 
     var body: some View {
+        let lines = approvalDetailLines(request.detail)
+        let start = page * approvalVisibleLines
         VStack(alignment: .leading, spacing: 7) {
             header
             HStack(spacing: 6) {
@@ -37,7 +40,7 @@ struct IslandApprovalCard: View {
             }
             // Ровно те строки, по которым решено, что видно всё: длинные — с явным переносом «↪», без многоточий
             VStack(alignment: .leading, spacing: 1) {
-                ForEach(Array(approvalDetailLines(request.detail).prefix(approvalVisibleLines).enumerated()), id: \.offset) { _, line in
+                ForEach(Array(lines.dropFirst(start).prefix(approvalVisibleLines).enumerated()), id: \.offset) { _, line in
                     DetailLine(line: line)
                 }
             }
@@ -76,11 +79,11 @@ struct IslandApprovalCard: View {
             if queued > 0 {
                 Text("ещё \(queued)").font(.system(size: 11, weight: .medium)).foregroundStyle(secondaryText)
             }
-            // Сколько осталось до того, как вопрос уйдёт в терминал
+            // Сколько осталось до того, как вопрос вернётся агенту
             Text(item.deadline, style: .timer)
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(secondaryText)
-                .help("Потом вопрос задаст терминал")
+                .help("Затем запрос вернётся в исходную сессию")
         }
         .lineLimit(1)
     }
@@ -88,15 +91,31 @@ struct IslandApprovalCard: View {
     private var buttons: some View {
         HStack(spacing: 6) {
             CardButton(title: "Запретить", style: .plain) { answer(.deny) }
-            CardButton(title: "В терминале", style: .plain) { answer(.terminal) }
+            CardButton(title: request.agentKind == .codex ? "Ответить в Codex" : "Ответить в Claude", style: .plain) { answer(.terminal) }
+                .fixedSize()
+                .help("Вернуть запрос в исходную сессию без разрешения или отказа")
             Spacer(minLength: 4)
-            if !request.isComplete {
-                Text("Видно не всё — разрешите в терминале")
+            if request.canPage == true {
+                let last = (approvalDetailLines(request.detail).count - 1) / approvalVisibleLines
+                if page > 0 {
+                    CardButton(title: "‹", style: .plain) { page -= 1 }
+                        .help("Предыдущая страница")
+                }
+                Text("\(page + 1)/\(last + 1)").font(.system(size: 11)).foregroundStyle(secondaryText)
+                if page < last {
+                    CardButton(title: "Далее ›", style: .plain) { page += 1 }
+                        .help("Прочитайте все страницы, чтобы разрешить")
+                } else {
+                    HoldButton(title: "Разрешить") { answer(.allow) }
+                        .help("Удерживайте для разового разрешения")
+                }
+            } else if !request.isComplete {
+                Text("Запрос показан частично")
                     .font(.system(size: 11))
                     .foregroundStyle(secondaryText)
                     .lineLimit(1)
             } else if request.risk != nil {
-                HoldButton(title: "Удерживайте — разрешить") { answer(.allow) }
+                HoldButton(title: "Удержать для разрешения") { answer(.allow) }
             } else {
                 if request.canAlwaysAllow {
                     CardButton(title: "Всегда", style: .plain) { answer(.always) }

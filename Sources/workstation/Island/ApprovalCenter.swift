@@ -55,7 +55,7 @@ final class ApprovalCenter: ObservableObject {
         let text = decisionText(decision)
         // В журнал — только то, что дошло до агента: хук мог уже сдаться
         server?.reply(id, decision) { isDelivered in
-            log(isDelivered ? "Остров: \(text) — \(what)" : "Остров: ответ не успел, вопрос уже в терминале — \(what)")
+            log(isDelivered ? "Остров: \(text) — \(what)" : "Остров: ответ не успел, вопрос уже у агента — \(what)")
         }
     }
 
@@ -69,7 +69,7 @@ final class ApprovalCenter: ObservableObject {
         pending.append(PendingApproval(request: request, deadline: Date().addingTimeInterval(islandApprovalWait)))
     }
 
-    /** Хук перестал ждать: Esc в Claude Code или Codex, таймаут — вопрос уже в терминале. */
+    /** Хук перестал ждать: Esc в Claude Code или Codex, таймаут — вопрос уже у агента. */
     private func forget(_ id: String) {
         pending.removeAll { $0.id == id }
     }
@@ -79,7 +79,7 @@ final class ApprovalCenter: ObservableObject {
         case .allow: return "разрешено"
         case .always: return "разрешено навсегда"
         case .deny: return "запрещено"
-        case .terminal: return "отдано в терминал"
+        case .terminal: return "возвращено агенту"
         }
     }
 }

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ravexiii/workstation/releases/latest/download/WorkStation.zip"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/btn-download-dark.svg"><img src="docs/images/btn-download.svg" height="44" alt="Скачать для Mac"></picture></a>
+  <a href="https://github.com/ravexiii/workstation/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/btn-download-dark.svg"><img src="docs/images/btn-download.svg" height="44" alt="Скачать для Mac"></picture></a>
   &nbsp;
   <a href="docs/GUIDE.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/btn-guide-dark.svg"><img src="docs/images/btn-guide.svg" height="44" alt="Руководство"></picture></a>
 </p>
@@ -18,19 +18,16 @@
 
 <br>
 
-## 4 шага
+## Установка и обновление
 
-1. Вставьте в Терминал:
-   ```sh
-   curl -fsSL https://raw.githubusercontent.com/ravexiii/workstation/main/install.sh | sh
-   ```
-2. Нажмите **Установить**.
-3. **Настройки → Доска Jira** — ссылка на доску и токен. Подходят Jira Server, Data Center и Cloud.
-4. **Claude → Подключить**.
+1. В [последнем релизе](https://github.com/ravexiii/workstation/releases/latest) скачайте **WorkStation.dmg** и **WorkStation.dmg.sha256**. [Проверьте контрольную сумму](docs/GUIDE.md#установка).
+2. Откройте образ и дважды щёлкните **WorkStation.app**. Нажмите **Установить** или **Обновить**.
+3. После запуска извлеките образ. В **Настройки → Доска Jira** укажите ссылку на доску и токен. Почту, Claude и Codex можно подключить отдельно.
 
-Готово — остров у выреза ожил. Обновление — та же строка, настройки и токены остаются.
+Приложение подписано локально (ad hoc) и не прошло нотариализацию Apple. macOS может заблокировать запуск.
+Можно [собрать WorkStation из исходников](docs/GUIDE.md#разработка).
 
-<sub>Скачали кнопкой выше? Приложение не подписано Apple, поэтому macOS один раз попросит: «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть». Через Терминал этого шага нет.</sub>
+Установщик копирует приложение в `~/Applications` и настраивает запуск при входе в систему. При обновлении настройки сохраняются.
 
 ## Что умеет
 
