@@ -166,9 +166,11 @@ public func encodeCompanyProfile(_ profile: CompanyProfile) throws -> Data {
         version: profileVersion,
         name: profile.name,
         accentColor: profile.accentColor?.hexString,
-        jira: profile.jira.baseUrl.map { ProfileFile.Jira(baseUrl: $0.absoluteString) },
+        jira: try profile.jira.baseUrl.map {
+            ProfileFile.Jira(baseUrl: try serverUrl($0.absoluteString, field: "jira.baseUrl").absoluteString)
+        },
         mail: ProfileFile.Mail(
-            serverUrl: profile.mail.serverUrl?.absoluteString,
+            serverUrl: try profile.mail.serverUrl.map { try serverUrl($0.absoluteString, field: "mail.serverUrl").absoluteString },
             loginDomain: profile.mail.loginDomain,
             exclude: profile.mail.exclude
         ),

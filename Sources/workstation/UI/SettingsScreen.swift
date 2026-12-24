@@ -82,7 +82,7 @@ private struct JiraSettingsCard: View {
                 MTextField(
                     label: isCloud ? "API-токен Atlassian" : "Персональный токен Jira",
                     text: $token,
-                    prompt: model.isBoardConfigured ? "пусто — оставить сохранённый" : "",
+                    prompt: tokenPrompt,
                     isSecure: true,
                     caption: isCloud
                         ? "Создаётся на id.atlassian.com → Security → API tokens. Хранится только в связке ключей."
@@ -101,6 +101,15 @@ private struct JiraSettingsCard: View {
             }
         }
         .onAppear(perform: fill)
+    }
+
+    private var tokenPrompt: String {
+        guard let parsed = try? parseBoardUrl(url) else { return "Сначала укажите доску" }
+        let destination = parsed.with(deployment: isCloud ? .cloud : .server)
+            .with(email: isCloud ? email.trimmingCharacters(in: .whitespacesAndNewlines) : nil)
+        return model.canReuseToken(for: destination)
+            ? "Можно оставить пустым для \(destination.serverName)"
+            : "Введите токен для \(destination.serverName)"
     }
 
     private var isCloud: Bool {

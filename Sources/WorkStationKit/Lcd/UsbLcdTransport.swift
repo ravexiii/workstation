@@ -146,9 +146,9 @@ public final class UsbLcdTransport: LcdTransport {
         defer { IOObjectRelease(iterator) }
 
         while case let child = IOIteratorNext(iterator), child != 0 {
-            let property = IORegistryEntryCreateCFProperty(child, "bInterfaceNumber" as CFString, kCFAllocatorDefault, 0)
             if IOObjectConformsTo(child, "IOUSBHostInterface") != 0,
-               (property?.takeRetainedValue() as? Int) == number {
+               let property = IORegistryEntryCreateCFProperty(child, "bInterfaceNumber" as CFString, kCFAllocatorDefault, 0),
+               (property.takeRetainedValue() as? Int) == number {
                 return child
             }
             IOObjectRelease(child)

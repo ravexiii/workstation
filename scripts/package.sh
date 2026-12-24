@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 # У каждой архитектуры своя папка сборки: в общей SwiftPM путается на повторной сборке
 set --
 for arch in arm64 x86_64; do
-  flags="-c release --triple $arch-apple-macosx13.0 --scratch-path .build/$arch"
+  # В DMG не нужны отладочные таблицы с абсолютными путями машины сборки.
+  flags="-c release -debug-info-format none --triple $arch-apple-macosx13.0 --scratch-path .build/$arch"
   swift build $flags
   set -- "$@" "$(swift build $flags --show-bin-path)/workstation"
 done

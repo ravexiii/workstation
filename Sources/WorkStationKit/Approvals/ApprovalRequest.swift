@@ -18,8 +18,9 @@ private let maxRuleLength = 64
 private let terminalOnlyTools: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
 // Поля Bash, которые не меняют того, что выполнится (песочница — отдельно, это риск)
 private let plainBashKeys: Set<String> = ["command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox"]
+private let replacementKeys: Set<String> = ["old_string", "new_string", "replace_all"]
 private let editKeys: [String: Set<String>] = [
-    "Edit": ["file_path", "old_string", "new_string", "replace_all"],
+    "Edit": replacementKeys.union(["file_path"]),
     "MultiEdit": ["file_path", "edits"],
     "Write": ["file_path", "content"],
 ]
@@ -60,7 +61,7 @@ public struct ApprovalRequest: Codable, Equatable, Identifiable, Sendable {
     public let risk: String?
     /** Размер правки файла: «+12 −3». */
     public let change: String?
-    /** Коротко и без секретов — для журнала: «Bash · gradlew test». */
+    /** Для совместимости со старыми хуками. Не записываем в журнал. */
     public let summary: String?
 
     public init(
@@ -80,7 +81,16 @@ public struct ApprovalRequest: Codable, Equatable, Identifiable, Sendable {
         self.summary = summary
     }
 
-    public var canAlwaysAllow: Bool { alwaysRule != nil && risk == nil && isComplete }
+    public var canAlwaysAllow: Bool { agentKind == .claude && alwaysRule != nil && risk == nil && isComplete }
+
+    /** Проверяется и при отправке ответа, и в хуке по исходному запросу. */
+    public func accepts(_ decision: ApprovalDecision) -> Bool {
+        switch decision {
+        case .allow: return isComplete || canPage == true
+        case .always: return canAlwaysAllow
+        case .deny, .terminal: return true
+        }
+    }
 
     public var agentKind: AgentKind { agent ?? .claude }
 
@@ -101,7 +111,6 @@ public struct ApprovalRequest: Codable, Equatable, Identifiable, Sendable {
             alwaysRule: rule,
             risk: risk.map { displaySafe($0, maxLength: 60) },
             change: change.map { displaySafe($0, maxLength: 20) },
-            summary: summary.map { displaySafe($0, maxLength: 80) },
             agent: agent,
             canPage: canPage == true && !fits && visible.isExact && visible.text.count <= maxDetailLength && !hasLookalikeHost(detail) ? true : nil
         )
@@ -132,8 +141,8 @@ public func approvalDetailLines(_ detail: String) -> [ApprovalLine] {
 public func approvalRequest(
     payload: [String: Any], id: String, projectDirectory: String?, agent: AgentKind = .claude
 ) -> ApprovalRequest? {
-    guard let rawTool = payload["tool_name"] as? String, !rawTool.isEmpty, !terminalOnlyTools.contains(rawTool) else { return nil }
-    let input = payload["tool_input"] as? [String: Any] ?? [:]
+    guard let rawTool = payload["tool_name"] as? String, !rawTool.isEmpty, !terminalOnlyTools.contains(rawTool),
+          let input = payload["tool_input"] as? [String: Any] else { return nil }
     let cwd = projectDirectory ?? payload["cwd"] as? String
     let shown = approvalDetail(tool: rawTool, input: input, projectDirectory: cwd)
     let visible = approvalVisibleText(shown.text)
@@ -144,10 +153,9 @@ public func approvalRequest(
         detail: String(visible.text.prefix(maxDetailLength)),
         isComplete: shown.isWhole && visible.isExact && fits && !hasLookalikeHost(shown.text),
         project: cwd.map { displaySafe(URL(fileURLWithPath: $0).lastPathComponent, maxLength: 100) },
-        alwaysRule: alwaysRule(payload["permission_suggestions"]),
+        alwaysRule: agent == .claude ? alwaysRule(payload["permission_suggestions"]) : nil,
         risk: approvalRisk(tool: rawTool, input: input, projectDirectory: cwd),
         change: changeSize(tool: rawTool, input: input),
-        summary: toolAction(payload).map { displaySafe($0, maxLength: 80) },
         agent: agent,
         canPage: !fits && shown.isWhole && visible.isExact && visible.text.count <= maxDetailLength && !hasLookalikeHost(shown.text) ? true : nil
     )
@@ -189,7 +197,8 @@ public func answerPermissionFromIsland(
 ) -> Data? {
     guard let payload = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
           let request = approvalRequest(payload: payload, id: requestId, projectDirectory: projectDirectory, agent: agent),
-          let decision = askForApproval(request, socket: socket, timeout: timeout)
+          let decision = askForApproval(request, socket: socket, timeout: timeout),
+          request.accepts(decision)
     else { return nil }
     return approvalHookOutput(decision, payload: payload, agent: agent)
 }
@@ -199,15 +208,20 @@ public func answerPermissionFromIsland(
 /** Текст вызова и показан ли он весь (isWhole = false — у вызова есть поля, которых на карточке нет). */
 private func approvalDetail(tool: String, input: [String: Any], projectDirectory: String?) -> (text: String, isWhole: Bool) {
     // Причину (description) пишет сама модель — на карточку она не идёт: разрешают то, что выполнится
-    if tool == "Bash", let command = input["command"] as? String {
+    if tool == "Bash" {
+        guard let command = input["command"] as? String, !command.isEmpty else { return ("", false) }
         return (command, input.keys.allSatisfy(plainBashKeys.contains))
     }
-    if tool == applyPatchTool, let patch = input["command"] as? String {
+    if tool == applyPatchTool {
+        guard let patch = input["command"] as? String else { return ("", false) }
         let shown = applyPatchDetail(patch) { shownPath($0, projectDirectory: projectDirectory) }
         return (shown.text, shown.isWhole && input.keys.allSatisfy { $0 == "command" })
     }
-    if let keys = editKeys[tool], let path = input["file_path"] as? String {
-        let lines = [shownPath(path, projectDirectory: projectDirectory)] + editLines(tool: tool, input: input)
+    if let keys = editKeys[tool] {
+        guard let path = input["file_path"] as? String, !path.isEmpty else { return ("", false) }
+        let file = shownPath(path, projectDirectory: projectDirectory)
+        guard let changes = editLines(tool: tool, input: input) else { return (file, false) }
+        let lines = [file] + changes
         return (lines.joined(separator: "\n"), input.keys.allSatisfy(keys.contains))
     }
     // Остальное — весь вход как есть: что видно, то и выполнится
@@ -217,19 +231,31 @@ private func approvalDetail(tool: String, input: [String: Any], projectDirectory
     return (String(decoding: data, as: UTF8.self), true)
 }
 
-private func editLines(tool: String, input: [String: Any]) -> [String] {
-    func marked(_ value: Any?, _ mark: String) -> [String] {
-        guard let text = value as? String, !text.isEmpty else { return [] }
+private func editLines(tool: String, input: [String: Any]) -> [String]? {
+    func marked(_ text: String, _ mark: String) -> [String] {
+        guard !text.isEmpty else { return [] }
         return text.split(separator: "\n", omittingEmptySubsequences: false).map { "\(mark) \($0)" }
+    }
+    func replacement(_ edit: [String: Any]) -> [String]? {
+        guard let old = edit["old_string"] as? String, let new = edit["new_string"] as? String,
+              edit["replace_all"] == nil || edit["replace_all"] is Bool else { return nil }
+        let replacesAll = edit["replace_all"] as? Bool == true ? ["(заменить все вхождения)"] : []
+        return replacesAll + marked(old, "−") + marked(new, "+")
     }
     switch tool {
     case "Edit":
-        let replacesAll = input["replace_all"] as? Bool == true ? ["(заменить все вхождения)"] : []
-        return replacesAll + marked(input["old_string"], "−") + marked(input["new_string"], "+")
+        return replacement(input)
     case "MultiEdit":
-        return (input["edits"] as? [[String: Any]] ?? []).flatMap { marked($0["old_string"], "−") + marked($0["new_string"], "+") }
+        guard let edits = input["edits"] as? [[String: Any]], !edits.isEmpty else { return nil }
+        var lines: [String] = []
+        for edit in edits {
+            guard edit.keys.allSatisfy(replacementKeys.contains), let change = replacement(edit) else { return nil }
+            lines += change
+        }
+        return lines
     default:
-        return marked(input["content"], "+")
+        guard let content = input["content"] as? String else { return nil }
+        return content.isEmpty ? ["(записать пустой файл)"] : marked(content, "+")
     }
 }
 

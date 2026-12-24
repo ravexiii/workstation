@@ -16,6 +16,7 @@ private let barPadding: CGFloat = 6
 // Раскрытый остров: сводка под вырезом
 private let expandedWidth: CGFloat = 460
 private let expandedContentHeight: CGFloat = 150
+private let previewContentHeight: CGFloat = 218
 private let expandedPadding: CGFloat = 18
 // Оповещение: карточка под вырезом — уже раскрытого острова и ниже его
 private let alertWidth: CGFloat = 400
@@ -117,7 +118,7 @@ public struct IslandLayout: Equatable, Sendable {
      */
     public init(
         geometry: IslandGeometry, mode: IslandMode, isEarLive: Bool = false, approvalLines: Int = 1,
-        mood: MascotMood = .idle, tickerWidth: CGFloat = 0
+        mood: MascotMood = .idle, tickerWidth: CGFloat = 0, showsPreview: Bool = false
     ) {
         let bar = geometry.barHeight
         let ear = isEarLive ? liveEarWidth : earWidth
@@ -192,14 +193,15 @@ public struct IslandLayout: Equatable, Sendable {
             tickerFrame = .zero
             mascotAnchor = CGPoint(x: cardPawInset + catPawHalfSpan * scale, y: size.height)
         case (.expanded, _):
-            size = CGSize(width: max(expandedWidth, geometry.notchWidth + 2 * earWidth), height: bar + expandedContentHeight)
+            let height = showsPreview ? previewContentHeight : expandedContentHeight
+            size = CGSize(width: max(expandedWidth, geometry.notchWidth + 2 * earWidth), height: bar + height)
             bottomRadius = expandedRadius
             isVisible = true
             accessoryFrame = CGRect(
                 x: expandedPadding,
                 y: bar,
                 width: size.width - 2 * expandedPadding,
-                height: expandedContentHeight - expandedPadding
+                height: height - expandedPadding
             )
             leftWingWidth = 0
             tickerFrame = .zero

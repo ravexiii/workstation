@@ -28,8 +28,10 @@ struct IslandActions {
     /** Щелчок по самому острову: тонкий — раскрыть, оповещение — выполнить и скрыть. */
     let tap: () -> Void
     let openClaude: () -> Void
-    let openMail: () -> Void
-    let openBoard: () -> Void
+    let preview: (IslandPreview?) -> Void
+    let open: (IslandPreview) -> Void
+    let openTask: (String) -> Void
+    let openMessage: (MailMessageLink) -> Void
     /** Ответ на запрос разрешения. */
     let answer: (String, ApprovalDecision) -> Void
 }
@@ -85,7 +87,7 @@ final class IslandController {
         settings = newSettings
         if isDisplayChanged { relocate() }
         if settings.isEnabled && settings.answersPermissions { approvals.start() } else { approvals.stop() }
-        guard settings.isEnabled else {
+        guard settings.isEnabled, pauseReasons.isEmpty else {
             stopPolling()
             apply(presence.hiding())
             panel.orderOut(nil)
@@ -147,6 +149,8 @@ final class IslandController {
     }
 
     private func tick() {
+        // Запросы разрешений могут вызвать шаг через главную очередь даже при остановленном таймере.
+        guard settings.isEnabled, pauseReasons.isEmpty else { return }
         let pointer = NSEvent.mouseLocation
         if settings.display == .pointer, presence.mode != .expanded, !(screen.map { screenContains($0.frame, pointer) } ?? false) {
             relocate(pointer: pointer)
@@ -197,6 +201,7 @@ final class IslandController {
         let isGrowing = rank(next.mode) >= rank(previous.mode)
         let animation = state.isReduceMotion ? reducedAnimation : (isGrowing ? growAnimation : shrinkAnimation)
         withAnimation(animation) {
+            if next.mode != .expanded, state.preview != nil { state.preview = nil }
             state.mode = next.mode
             state.alert = next.alert
         }
@@ -346,6 +351,7 @@ final class IslandController {
     private func pause(_ reason: PauseReason) {
         pauseReasons.insert(reason)
         stopPolling()
+        panel.orderOut(nil)
         apply(presence.hiding())
         // Таймер стоит — некому вернуть щелчки окнам под островом, поэтому сразу
         panel.ignoresMouseEvents = true
@@ -353,8 +359,9 @@ final class IslandController {
 
     /** Снова за работу, когда сняты все причины паузы: проснулся, но ещё заблокирован — ждём разблокировки. */
     private func resume(_ reason: PauseReason) {
-        guard pauseReasons.remove(reason) != nil, pauseReasons.isEmpty else { return }
+        guard pauseReasons.remove(reason) != nil, pauseReasons.isEmpty, settings.isEnabled else { return }
         relocate()
+        panel.orderFrontRegardless()
         startPolling(interval: islandPollInterval(mode: state.mode, isPointerNear: true, mascotFrameInterval: nil))
         tick()
     }
@@ -365,16 +372,45 @@ final class IslandController {
         IslandActions(
             tap: { [weak self] in self?.handleTap() },
             openClaude: { [weak self] in self?.openWindow(at: .claude) },
-            openMail: { [weak self] in
-                guard let self else { return }
-                if model.isMailConnected { model.openMailInBrowser() } else { openWindow(at: .mail) }
+            preview: { [weak self] in self?.showPreview($0) },
+            open: { [weak self] in self?.openDestination($0) },
+            openTask: { [weak self] key in
+                guard let self, presence.mode == .expanded, state.preview == .board else { return }
+                model.openTask(key)
             },
-            openBoard: { [weak self] in
-                guard let self else { return }
-                if model.isBoardConfigured { model.openBoardInBrowser() } else { openWindow(at: .settings) }
+            openMessage: { [weak self] link in
+                guard let self, presence.mode == .expanded, state.preview == .mail else { return }
+                model.openMessage(link)
             },
             answer: { [weak self] id, decision in self?.approvals.answer(id, decision) }
         )
+    }
+
+    private func showPreview(_ destination: IslandPreview?) {
+        if presence.alert?.kind == .newMail, destination == .mail {
+            apply(presence.dismissingAlert().expandedByClick())
+        }
+        guard presence.mode == .expanded else { return }
+        withAnimation(state.isReduceMotion ? reducedAnimation : growAnimation) {
+            state.preview = destination
+        }
+        updateMascotCenter()
+    }
+
+    private func openDestination(_ destination: IslandPreview) {
+        // Если во время удержания появился запрос разрешения, прежняя строка уже не активна.
+        if presence.alert?.kind == .newMail, destination == .mail {
+            apply(presence.dismissingAlert())
+        } else {
+            guard presence.mode == .expanded, state.preview == nil || state.preview == destination else { return }
+            if state.preview != nil { showPreview(nil) }
+        }
+        switch destination {
+        case .mail:
+            if model.isMailConnected { model.openMailInBrowser() } else { openWindow(at: .mail) }
+        case .board:
+            if model.isBoardConfigured { model.openBoardInBrowser() } else { openWindow(at: .settings) }
+        }
     }
 
     private func handleTap() {
@@ -382,7 +418,6 @@ final class IslandController {
         case .compact:
             apply(presence.expandedByClick())
         case .alert:
-            if presence.alert?.kind == .newMail, model.isMailConnected { model.openMailInBrowser() }
             apply(presence.dismissingAlert())
         case .hidden, .expanded, .approval:
             // Карточку запроса закрывают только её кнопки — не промах мимо них

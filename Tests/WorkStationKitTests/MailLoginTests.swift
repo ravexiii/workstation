@@ -15,9 +15,7 @@ final class MailLoginTests: XCTestCase {
     }
 
     func testSavesLoginClearsBlockAndForgetsOldPassword() throws {
-        try saveMailLogin(new, previous: old, paths: paths, passwords: passwords) {
-            try passwords.save("new-secret", account: mailPasswordAccount(new))
-        }
+        try saveMailLogin(new, password: "new-secret", previous: old, paths: paths, passwords: passwords)
 
         XCTAssertEqual(try loadMailSettings(paths: paths), new)
         XCTAssertFalse(isMailSetupNeeded(paths: paths))
@@ -32,10 +30,23 @@ final class MailLoginTests: XCTestCase {
         XCTAssertEqual(mailPasswordAccount(otherServer), "mail.other:8443|CORP\\old")
     }
 
-    func testKeepsEverythingIfPasswordWasNotSaved() {
-        XCTAssertThrowsError(try saveMailLogin(new, previous: old, paths: paths, passwords: passwords) {
-            throw TokenStoreError.keychain(errSecAuthFailed)
-        })
+    func testFailedMailSettingsWriteKeepsPassword() throws {
+        let items = TestKeychainItems()
+        let store = KeychainTokenStore(items: items)
+        try store.save("old-secret", account: mailPasswordAccount(old))
+        try FileManager.default.removeItem(at: paths.mailConfigFile)
+        try FileManager.default.createDirectory(at: paths.mailConfigFile, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try saveMailLogin(old, password: "replacement", previous: old, paths: paths, passwords: store))
+        XCTAssertEqual(items.values, [mailPasswordAccount(old): "old-secret"])
+        XCTAssertTrue(isMailSetupNeeded(paths: paths))
+    }
+
+    func testKeepsEverythingIfPasswordWasNotSaved() throws {
+        let items = TestKeychainItems()
+        let passwords = KeychainTokenStore(items: items)
+        try passwords.save("old-secret", account: mailPasswordAccount(old))
+        items.failures = [.insert]
+        XCTAssertThrowsError(try saveMailLogin(new, password: "new-secret", previous: old, paths: paths, passwords: passwords))
 
         XCTAssertEqual(try loadMailSettings(paths: paths), old)
         XCTAssertTrue(isMailSetupNeeded(paths: paths))

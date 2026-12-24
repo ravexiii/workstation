@@ -1,18 +1,20 @@
 import Foundation
 
-/** Новое письмо для всплывашки на LCD. */
+/** Письмо для превью в острове и всплывашки на LCD. */
 public struct NewMail: Equatable, Sendable {
     public let sender: String
     public let subject: String
     public let receivedAt: Date
     /** Начало текста; nil — получить не удалось или письмо без текста. */
     public let preview: String?
+    public let link: MailMessageLink?
 
-    public init(sender: String, subject: String, receivedAt: Date, preview: String?) {
+    public init(sender: String, subject: String, receivedAt: Date, preview: String?, link: MailMessageLink? = nil) {
         self.sender = sender
         self.subject = subject
         self.receivedAt = receivedAt
         self.preview = preview
+        self.link = link
     }
 }
 

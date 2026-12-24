@@ -6,7 +6,7 @@ private let ewsPath = "EWS/Exchange.asmx"
 private let basicAuthSeparator: Character = ":"
 
 /** Какую почту проверять — хранится в mail.json, без пароля: он в связке ключей. */
-public struct MailSettings: Codable, Equatable, Sendable {
+public struct MailSettings: Codable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case serverUrl
         case login
@@ -32,8 +32,32 @@ public struct MailSettings: Codable, Equatable, Sendable {
 
     var ewsUrl: URL { serverUrl.appendingPathComponent(ewsPath) }
 
+    /** В Exchange 2013+ OWA открывает письмо по ItemId из FindItem. В адрес не попадают логин и текст письма. */
+    public func messageLink(itemId: String) -> MailMessageLink? {
+        guard var components = URLComponents(url: serverUrl, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "https", components.host?.isEmpty == false,
+              components.user == nil, components.password == nil, components.query == nil, components.fragment == nil,
+              itemId.range(of: #"\A[A-Za-z0-9+/_-]+={0,2}\z"#, options: .regularExpression) != nil,
+              let encoded = itemId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        components.path = "/owa/"
+        // В Base64 встречается «+», который при разборе формы иначе превратится в пробел.
+        components.percentEncodedQuery = "ItemID=\(encoded)&exvsurl=1&viewmodel=ReadMessageItem"
+        guard let url = components.url else { return nil }
+        return MailMessageLink(mailbox: self, destination: url)
+    }
+
     /** me · mail.example.com */
     public var summary: String { "\(login) · \(serverUrl.host ?? serverUrl.absoluteString)" }
+}
+
+/** Только для текущего превью. Старый адрес не открываем после смены ящика, даже на том же сервере. */
+public struct MailMessageLink: Hashable, Sendable {
+    fileprivate let mailbox: MailSettings
+    fileprivate let destination: URL
+
+    public func url(for settings: MailSettings) -> URL? {
+        settings == mailbox ? destination : nil
+    }
 }
 
 public enum MailConfigError: LocalizedError, Equatable {

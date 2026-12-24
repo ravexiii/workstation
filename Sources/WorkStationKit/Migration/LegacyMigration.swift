@@ -106,7 +106,10 @@ public func migrateSettings(from legacy: AppPaths, to paths: AppPaths, secrets: 
     }
 
     if let board, report.movedBoard {
-        report.movedToken = moveSecret(account: tokenAccount(board), from: secrets.legacyJira, to: secrets.jira, what: "токен Jira", report: &report)
+        // Прежняя версия не различала порты: токен для jira.example.com:8443 лежит под jira.example.com
+        let account = tokenAccount(board)
+        let legacyAccount = secrets.legacyJira.contains(account: account) ? account : legacyTokenAccount(board)
+        report.movedToken = moveSecret(account: legacyAccount, from: secrets.legacyJira, to: secrets.jira, as: account, what: "токен Jira", report: &report)
     }
     if let mail, report.movedMail, !isMailSetupNeeded(paths: legacy) {
         // 1.7 хранила пароль под «сервер|логин», раньше — под логином

@@ -45,6 +45,19 @@ final class EwsTests: XCTestCase {
         XCTAssertEqual(cuts.count, 1)
     }
 
+    func testOutlookItemIdSupportDependsOnServerNotRequestedEwsSchema() throws {
+        for version in [14, 15] {
+            let response = EwsResponse(Data("""
+                <Envelope xmlns:t="t"><Header><t:ServerVersionInfo MajorVersion="\(version)" Version="Exchange2010_SP2"/></Header>
+                <Body><t:Message><t:ItemId Id="AAMk+/="/><t:DateTimeReceived>2026-10-09T14:42:00Z</t:DateTimeReceived>
+                </t:Message></Body></Envelope>
+                """.utf8))
+            let item = try XCTUnwrap(response.firstItem)
+            XCTAssertEqual(item.id, "AAMk+/=")
+            XCTAssertEqual(item.supportsOwaItemId, version == 15)
+        }
+    }
+
     func testReadsFractionalSecondsInDates() {
         let response = EwsResponse(Data("""
             <m:GetItemResponseMessage xmlns:m="m" xmlns:t="t" ResponseClass="Success"><t:Items><t:Message>

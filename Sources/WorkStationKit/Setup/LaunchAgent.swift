@@ -9,10 +9,12 @@ private let launchctl = URL(fileURLWithPath: "/bin/launchctl")
 
 public enum LaunchAgentError: LocalizedError, Equatable {
     case launchctl(String)
+    case cannotClearLog
 
     public var errorDescription: String? {
         switch self {
         case .launchctl(let output): return "launchctl не запустил агент: \(output)"
+        case .cannotClearLog: return "Не удалось безопасно очистить журнал WorkStation. Проверьте права на файл в ~/Library/Logs."
         }
     }
 }
@@ -28,6 +30,7 @@ func launchAgentPlist(label: String, arguments: [String], logFile: URL) throws -
         "RunAtLoad": true,
         "KeepAlive": ["SuccessfulExit": false],
         "ThrottleInterval": restartThrottle,
+        "Umask": 0o077,
         "StandardOutPath": logFile.path,
         "StandardErrorPath": logFile.path,
     ]
@@ -54,6 +57,7 @@ public struct LaunchAgent: Sendable {
         stop()
         try FileManager.default.createDirectory(at: paths.launchAgentFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: paths.logFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try clearLog(paths: paths)
         try launchAgentPlist(label: paths.product.launchAgentLabel, arguments: agentArguments(paths), logFile: paths.logFile).write(to: paths.launchAgentFile, options: .atomic)
         var result = runLaunchctl(["bootstrap", domain, paths.launchAgentFile.path])
         for _ in 1..<bootstrapAttempts where result.status != 0 {

@@ -125,6 +125,32 @@ enum DebugIsland {
                 try png.write(to: directory.appendingPathComponent("alert-\(kind)-\(name).png"))
             }
         }
+        let previewBoard = TaskBoard(sprintName: "Спринт 42", columns: [
+            TaskColumn(name: "В работе", tasks: [
+                JiraTask(key: "APP-1287", summary: "Добавить поиск по проектам", type: "Задача", priority: "High"),
+                JiraTask(key: "APP-1301", summary: "Исправить отступы в списке задач", type: "Ошибка", priority: "Medium"),
+            ]),
+            TaskColumn(name: "В планах", tasks: [
+                JiraTask(key: "APP-1310", summary: "Настроить тёмную тему", type: "Задача", priority: nil),
+                JiraTask(key: "APP-1322", summary: "Обновить экран профиля", type: "Задача", priority: nil),
+            ]),
+        ])
+        model.show(taskBoard: previewBoard)
+        let mailbox = MailSettings(serverUrl: URL(string: "https://mail.example/")!, login: "demo")
+        model.show(newMail: NewMail(sender: "Анна Белова", subject: "Макеты для новой версии",
+                                    receivedAt: Date(), preview: "Обновила экраны доски и собрала все комментарии в одном файле. Посмотрите, пожалуйста, до нашей встречи.",
+                                    link: mailbox.messageLink(itemId: "AAMkDemo")))
+        for (name, geometry) in [("notch", notched), ("bar", external)] {
+            for destination in [IslandPreview.board, .mail] {
+                let state = IslandState(geometry: geometry)
+                state.mode = .expanded
+                state.preview = destination
+                state.mascot.show(stillFrame(mood: .idle))
+                let png = try snapshot(IslandView(state: state, model: model, actions: noActions))
+                try png.write(to: directory.appendingPathComponent("preview-\(destination)-\(name).png"))
+            }
+        }
+        model.show(taskBoard: DebugSnapshot.sampleBoard)
         for (index, request) in demoApprovals.enumerated() {
             for (name, geometry) in [("notch", notched), ("bar", external)] {
                 let state = IslandState(geometry: geometry)
@@ -203,7 +229,9 @@ enum DebugIsland {
         catFrame(CatInput(mood: mood, elapsed: snapshotElapsed[mood] ?? 1, time: 1.2, look: snapshotLook, eyeOpenness: 1, isReduceMotion: false))
     }
 
-    private static let noActions = IslandActions(tap: {}, openClaude: {}, openMail: {}, openBoard: {}, answer: { _, _ in })
+    private static let noActions = IslandActions(
+        tap: {}, openClaude: {}, preview: { _ in }, open: { _ in }, openTask: { _ in }, openMessage: { _ in }, answer: { _, _ in }
+    )
 }
 
 /** Шаг демо: что поменять в модели, чтобы маскот сменил настроение. */

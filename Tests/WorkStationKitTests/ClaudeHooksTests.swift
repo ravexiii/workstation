@@ -84,6 +84,12 @@ final class ClaudeHooksTests: XCTestCase {
         }
     }
 
+    func testSearchAndDescriptionStayOutOfSession() throws {
+        hook(.permission, #"{"session_id":"s-1","tool_name":"Grep","tool_input":{"pattern":"private","description":"private"}}"#)
+        XCTAssertEqual(try session()["action"] as? String, "Grep")
+        XCTAssertFalse(String(decoding: try JSONSerialization.data(withJSONObject: session()), as: UTF8.self).contains("private"))
+    }
+
     func testOddToolNamesAreNotStored() throws {
         hook(.permission, #"{"session_id": "s-1", "tool_name": {"nested": [1, 2]}, "tool_input": {}}"#)
 

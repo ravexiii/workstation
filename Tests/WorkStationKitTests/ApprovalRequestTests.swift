@@ -242,10 +242,22 @@ final class ApprovalRequestTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ApprovalRequest.self, from: JSONEncoder().encode(codex)).rechecked().agentKind, .codex)
     }
 
+    func testMultiEditShowsScopeAndRequiresCompleteEdits() throws {
+        let all = try XCTUnwrapRequest(#"{"tool_name":"MultiEdit","tool_input":{"file_path":"a","edits":[{"old_string":"x","new_string":"y","replace_all":true}]}}"#)
+        XCTAssertTrue(all.detail.contains("заменить все вхождения"))
+        let extra = try XCTUnwrapRequest(#"{"tool_name":"MultiEdit","tool_input":{"file_path":"a","edits":[{"old_string":"x","new_string":"y","extra":true}]}}"#)
+        XCTAssertFalse(extra.isComplete)
+        XCTAssertFalse(extra.accepts(.allow))
+        XCTAssertTrue(extra.accepts(.deny))
+        XCTAssertNil(request(#"{"tool_name":"Write"}"#))
+        XCTAssertFalse(try XCTUnwrapRequest(#"{"tool_name":"Write","tool_input":{"file_path":"a"}}"#).accepts(.allow))
+    }
+
     func testCodexAlwaysNeverSendsRules() throws {
-        // Codex с правилами в ответе отказывает — «Всегда» для него только «разрешить»
+        // В интерфейсе такое решение недоступно, сериализатор для совместимости не добавляет правил.
         let payload = #"{"tool_name": "Bash", "tool_input": {"command": "ls"}, "permission_suggestions": ["Bash(ls)"]}"#
 
+        XCTAssertFalse(try XCTUnwrapRequest(payload, agent: .codex).accepts(.always))
         XCTAssertEqual((try output(.always, payload, agent: .codex)["decision"] as? [String: Any])?.keys.sorted(), ["behavior"])
         XCTAssertNotNil((try output(.always, payload)["decision"] as? [String: Any])?["updatedPermissions"])
         XCTAssertEqual((try output(.deny, payload, agent: .codex)["decision"] as? [String: Any])?["behavior"] as? String, "deny")

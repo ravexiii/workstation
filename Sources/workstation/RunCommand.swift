@@ -37,14 +37,15 @@ enum RunCommand {
         let lock = try RunLock(file: paths.lockFile)
         defer { withExtendedLifetime(lock) {} }
         restrictSupportFiles(paths: paths)
+        trimLog(paths: paths)
         // Без доски или токена агент всё равно работает: доску выбирают в окне, а почта и Claude от неё не зависят
         let config: JiraConfig?
         do {
             config = try loadConfig(paths: paths)
-            log("WorkStation \(appVersion): \(config.map(\.board.summary) ?? "")")
+            log("WorkStation \(appVersion): Jira настроена")
         } catch {
             config = nil
-            log("WorkStation \(appVersion): \(error.localizedDescription)")
+            log("WorkStation \(appVersion): не удалось загрузить настройки Jira — \(configProblem(error))")
         }
 
         let store = LcdContentStore()
@@ -55,7 +56,6 @@ enum RunCommand {
         usbThread.name = "lcd-usb"
         usbThread.start()
 
-        let screen = LcdScreen(store: store)
         let monitor = ClaudeStatusMonitor(
             claudeDirectory: paths.claudeFiles.claudeDirectory, codexDirectory: paths.codexFiles.claudeDirectory, log: log
         )
@@ -73,6 +73,7 @@ enum RunCommand {
             return (model, window, StatusMenu(model: model, window: window), delegate, IslandController(model: model, window: window, approvalSocket: paths.approvalSocketFile))
         }
         defer { withExtendedLifetime((menu, delegate, island)) {} }
+        let screen = model.screen
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask { try await refreshBoard(board, screen: screen, model: model) }
             group.addTask { try await refreshClaude(monitor: monitor, screen: screen, model: model) }
@@ -106,37 +107,59 @@ enum RunCommand {
         return JiraConfig(board: board, token: try resolveToken(stored: stored, environment: environment))
     }
 
+    /** Причина для лога — без адреса Jira. */
+    private static func configProblem(_ error: Error) -> String {
+        if case JiraConfigError.insecureBaseUrl = error { return "адрес не https" }
+        return error.localizedDescription
+    }
+
     private static func pageFile(_ file: URL, number: Int) -> URL {
         let name = "\(file.deletingPathExtension().lastPathComponent)-\(number)"
         return file.deletingLastPathComponent().appendingPathComponent(name).appendingPathExtension(file.pathExtension)
     }
 
     private static func refreshBoard(_ control: BoardControl, screen: LcdScreen, model: AppModel) async throws {
+        var loggedError: String?
         while true {
             guard let config = control.config else {
-                await model.show(board: .notConfigured)
+                await MainActor.run {
+                    if control.config == nil { model.show(board: .notConfigured) }
+                }
                 // Ждём, пока доску выберут в окне: BoardControl.use попросит обновить сразу
                 try await sleep(for: refreshInterval, unless: control)
                 continue
             }
-            let isRefreshed = await refresh(config, screen: screen, model: model)
+            let isRefreshed = await refresh(config, control: control, screen: screen, model: model, loggedError: &loggedError)
             try await sleep(for: isRefreshed ? refreshInterval : retryInterval, unless: control)
         }
     }
 
-    private static func refresh(_ config: JiraConfig, screen: LcdScreen, model: AppModel) async -> Bool {
+    /** [loggedError] — ошибка, которая уже в логе: без сети попытка каждые 30 с, и повторы его только раздували. */
+    private static func refresh(
+        _ config: JiraConfig, control: BoardControl, screen: LcdScreen, model: AppModel, loggedError: inout String?
+    ) async -> Bool {
         do {
             let board = try await makeTaskSource(config).loadBoard()
+            guard control.config == config else { return false }
             let updatedAt = Date()
-            let pageCount = try await screen.show(board: board, updatedAt: updatedAt)
+            let pageCount = try await screen.show(board: board, updatedAt: updatedAt) { control.config == config }
+            guard control.config == config else { return false }
             log("Jira: задач \(board.taskCount), страниц \(pageCount)")
-            await model.show(board: .shown(taskCount: board.taskCount, updatedAt: updatedAt))
-            await model.show(taskBoard: board)
+            loggedError = nil
+            await MainActor.run {
+                guard control.config == config else { return }
+                model.show(taskBoard: board)
+                model.show(board: .shown(taskCount: board.taskCount, updatedAt: updatedAt))
+            }
             return true
         } catch {
-            log("Jira: \(error.localizedDescription)")
+            guard control.config == config else { return false }
+            if error.localizedDescription != loggedError { log("Jira: \(error.localizedDescription)") }
+            loggedError = error.localizedDescription
             await screen.showErrorIfNoBoard(title: "Jira", text: error.localizedDescription)
-            await model.show(board: boardState(after: error))
+            await MainActor.run {
+                if control.config == config { model.show(board: boardState(after: error)) }
+            }
             return false
         }
     }
@@ -181,7 +204,6 @@ enum RunCommand {
             if isDue {
                 lastRefresh = clock.now
                 logged = await showMail(monitor: monitor, screen: screen, model: model, logged: logged)
-                await model.show(mail: logged ?? nil)
             }
             try await Task.sleep(for: mailEventCheckInterval)
         }
@@ -189,14 +211,22 @@ enum RunCommand {
 
     /** @return показанный статус — лог пишется только при его смене */
     private static func showMail(monitor: MailMonitor, screen: LcdScreen, model: AppModel, logged: MailStatus??) async -> MailStatus? {
+        let account = await model.currentMailSettings()
         let status = await monitor.refresh()
         // Забираем сразу: не показалось сейчас — показывать позже уже ни к чему
         let newMail = await monitor.takeNewMail()
+        let inbox = await monitor.inboxPreview
+        let accepted = await MainActor.run {
+            guard account == model.currentMailSettings() else { return false }
+            model.show(mail: status, inbox: inbox)
+            if let newMail, newMail == inbox { model.show(newMail: newMail) }
+            return true
+        }
+        guard accepted else { return nil }
         if status != logged { log("Почта: \(describe(status))") }
         do {
             try await screen.show(mail: status)
-            if let newMail {
-                await model.show(newMail: newMail)
+            if let newMail, newMail == inbox, await model.currentMailSettings() == account {
                 try await screen.show(newMail: newMail, for: newMailShowDuration)
                 log("Почта: новое письмо — на экране \(Int(newMailShowDuration)) с")
             }
@@ -236,6 +266,7 @@ enum RunCommand {
             // Профиль импортировали — цвет и заголовок страниц меняются без перезапуска
             try? await screen.use(LcdAppearance(profile: loadCompanyProfile(paths: paths)))
             await model.updateLocalState()
+            trimLog(paths: paths)
             try await Task.sleep(for: localStatePollInterval)
         }
     }

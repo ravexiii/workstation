@@ -62,10 +62,17 @@ public final class LcdContentStore: @unchecked Sendable {
         overlay = (png, until)
     }
 
+    public func clearOverlay() {
+        lock.withLock { overlay = nil }
+    }
+
     func overlay(at now: Date) -> Data? {
         lock.lock()
         defer { lock.unlock() }
-        guard let overlay, now < overlay.until else { return nil }
+        guard let overlay, now < overlay.until else {
+            self.overlay = nil
+            return nil
+        }
         return overlay.png
     }
 
@@ -192,14 +199,17 @@ public final class LcdDisplayLoop: @unchecked Sendable {
 
     public func run() -> Never {
         while true {
-            do {
-                try runSession()
-            } catch {
-                report(error)
-                Thread.sleep(forTimeInterval: error as? LcdError == .foreignDevice ? foreignDeviceDelay : reconnectDelay)
-                continue
+            // USB-поток не возвращается в RunLoop. Освобождаем временные объекты и при каждом неудачном подключении.
+            let delay = autoreleasepool {
+                do {
+                    try runSession()
+                } catch {
+                    report(error)
+                    if error as? LcdError == .foreignDevice { return foreignDeviceDelay }
+                }
+                return reconnectDelay
             }
-            Thread.sleep(forTimeInterval: reconnectDelay)
+            Thread.sleep(forTimeInterval: delay)
         }
     }
 
@@ -224,7 +234,7 @@ public final class LcdDisplayLoop: @unchecked Sendable {
 
         let session = LcdSession(controller: controller, store: store)
         while true {
-            try session.tick()
+            try autoreleasepool { try session.tick() }
             Thread.sleep(forTimeInterval: tickInterval)
         }
     }

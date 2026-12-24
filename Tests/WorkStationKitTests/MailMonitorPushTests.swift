@@ -25,6 +25,76 @@ final class MailMonitorPushTests: XCTestCase {
         XCTAssertNil(newMail)
     }
 
+    func testPreviewStartsWithUnreadHeaderWithoutNotificationAndClearsWhenRead() async {
+        service.respond(unread: 1, newest: item("a", minutesFromStart: 0))
+        _ = await monitor.refresh()
+        let first = await monitor.inboxPreview
+        XCTAssertEqual(first?.subject, "Отчёт a")
+        XCTAssertEqual(first?.link, settings.messageLink(itemId: "a"))
+        XCTAssertNil(first?.preview)
+        XCTAssertEqual(service.calls(.preview), 0)
+        service.respond(unread: 0)
+        _ = await monitor.refresh()
+        let empty = await monitor.inboxPreview
+        XCTAssertNil(empty)
+    }
+
+    func testSameSubjectAndDateStillOpenDistinctMessagesWithoutFetchingBodies() async throws {
+        func unread(_ id: String) -> InboxItem {
+            InboxItem(id: id, sender: "Автор", subject: "Тема", receivedAt: date(minutes: 1))
+        }
+        service.respond(unread: 2, newest: unread("AAMk+/A="))
+        _ = await monitor.refresh()
+        let first = await monitor.inboxPreview
+        service.respond(unread: 1, newest: unread("AAMk+/B="))
+        _ = await monitor.refresh()
+        let next = await monitor.inboxPreview
+        XCTAssertEqual(first?.link, try XCTUnwrap(settings.messageLink(itemId: "AAMk+/A=")))
+        XCTAssertEqual(next?.link, try XCTUnwrap(settings.messageLink(itemId: "AAMk+/B=")))
+        XCTAssertNotEqual(first, next)
+        XCTAssertEqual(service.calls(.preview), 0)
+    }
+
+    func testExchange2010RetainsPreviewWithoutAnInvalidLink() async {
+        var legacy = item("a", minutesFromStart: 0)
+        legacy.supportsOwaItemId = false
+        service.respond(unread: 1, newest: legacy)
+        _ = await monitor.refresh()
+        let first = await monitor.inboxPreview
+        XCTAssertEqual(first?.subject, "Отчёт a")
+        XCTAssertNil(first?.link)
+        XCTAssertEqual(service.calls(.preview), 0)
+    }
+
+    func testPreviewIsNotSharedBetweenAccounts() async throws {
+        service.respond(unread: 1, newest: item("a", minutesFromStart: 0))
+        _ = await monitor.refresh()
+        try saveMailSettings(MailSettings(serverUrl: settings.serverUrl, login: "another"), paths: paths)
+        let preview = await monitor.inboxPreview
+        XCTAssertNil(preview)
+    }
+
+    func testChangingAccountDropsQueuedNotificationAndStopsOldStreamEvenWithoutNewPassword() async throws {
+        let stopped = CallCounter()
+        service.subscription { "old" }
+        service.stream { _ in
+            defer { stopped.increment() }
+            try await Task.sleep(for: .seconds(60))
+        }
+        service.respond(unread: 1, newest: item("a", minutesFromStart: 0))
+        _ = await monitor.refresh()
+        try await waitUntil { self.service.calls(.stream) == 1 }
+        service.respond(unread: 2, newest: item("b", minutesFromStart: 1))
+        _ = await monitor.refresh()
+        try saveMailSettings(MailSettings(serverUrl: settings.serverUrl, login: "another"), paths: paths)
+        let pending = await monitor.takeNewMail()
+        XCTAssertNil(pending)
+        let status = await monitor.refresh()
+        XCTAssertEqual(status, .loginRequired)
+        try await waitUntil { stopped.value == 1 }
+        XCTAssertEqual(service.calls(.stream), 1)
+    }
+
     func testShowsMailThatArrivedAfterLastLookOnce() async {
         service.respond(unread: 1, newest: item("a", minutesFromStart: 0))
         _ = await monitor.refresh()
@@ -35,8 +105,11 @@ final class MailMonitorPushTests: XCTestCase {
 
         let newMail = await monitor.takeNewMail()
         let again = await monitor.takeNewMail()
-        XCTAssertEqual(newMail, NewMail(sender: "Иванов Пётр", subject: "Отчёт b", receivedAt: date(minutes: 1), preview: "Коллеги, добрый день!"))
+        XCTAssertEqual(newMail, NewMail(sender: "Иванов Пётр", subject: "Отчёт b", receivedAt: date(minutes: 1),
+                                       preview: "Коллеги, добрый день!", link: settings.messageLink(itemId: "b")))
         XCTAssertNil(again)
+        let preview = await monitor.inboxPreview
+        XCTAssertEqual(preview, newMail)
     }
 
     func testShowsMailArrivingIntoEmptyInbox() async {
@@ -84,6 +157,7 @@ final class MailMonitorPushTests: XCTestCase {
         let newMail = await monitor.takeNewMail()
         XCTAssertNotNil(newMail)
         XCTAssertNil(newMail?.preview)
+        XCTAssertEqual(newMail?.link, settings.messageLink(itemId: "b"))
     }
 
     func testInboxEventAsksToRereadMail() async throws {

@@ -69,7 +69,7 @@ public final class JiraCloudClient: Sendable {
     private func pagedIssues(path: String, jql: String?) async throws -> [CloudIssue] {
         do {
             return try await tokenPagedIssues(path: "rest/software/1.0/\(path)", jql: jql)
-        } catch JiraError.http(let code) where (400..<500).contains(code) && code != 401 && code != 403 && code != 429 {
+        } catch JiraError.http(let code) where (400..<500).contains(code) && ![401, 403, 407, 429].contains(code) {
             // Сайт не знает нового API (404, 405, 410…) — старый; токен, права и «подождите» так не обойти
             return try await offsetPagedIssues(path: "rest/agile/1.0/\(path)", jql: jql)
         }
@@ -146,8 +146,7 @@ public final class JiraCloudClient: Sendable {
     private func fetch(_ request: URLRequest) async throws -> Data {
         do {
             let (bytes, response) = try await session.bytes(for: request, delegate: SameServerRedirects.shared)
-            guard let http = response as? HTTPURLResponse else { throw JiraError.unexpectedResponse }
-            guard (200..<300).contains(http.statusCode) else { throw jiraHttpError(http) }
+            try await requireSuccess(response, bytes: bytes, unexpected: JiraError.unexpectedResponse, httpError: jiraHttpError)
             guard let data = try await readBody(bytes, maxBytes: maxResponseBytes) else { throw JiraError.responseTooLarge }
             return data
         } catch let error as URLError {

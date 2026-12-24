@@ -260,8 +260,13 @@ final class MemoryTokenStore: TokenStore, @unchecked Sendable {
         }
     }
     func contains(account: String) -> Bool { lock.withLock { secrets[account] != nil } }
-    func save(_ token: String, account: String) throws { lock.withLock { secrets[account] = token } }
+    func save(_ token: String, account: String, committing: () throws -> Void) throws -> Bool {
+        try committing()
+        lock.withLock { secrets[account] = token }
+        return true
+    }
     func delete(account: String) throws { _ = lock.withLock { secrets.removeValue(forKey: account) } }
+    func accounts() throws -> [String] { lock.withLock { secrets.keys.sorted() } }
 }
 
 /** Связка ключей, которая не отдаёт пароль: «Запретить» в вопросе macOS (errSecAuthFailed) или заблокирована. */
@@ -282,8 +287,12 @@ final class FailingTokenStore: TokenStore, @unchecked Sendable {
     }
 
     func contains(account: String) -> Bool { true }
-    func save(_ token: String, account: String) throws {}
+    func save(_ token: String, account: String, committing: () throws -> Void) throws -> Bool {
+        try committing()
+        return true
+    }
     func delete(account: String) throws {}
+    func accounts() throws -> [String] { throw TokenStoreError.keychain(status) }
 }
 
 final class CallCounter: @unchecked Sendable {

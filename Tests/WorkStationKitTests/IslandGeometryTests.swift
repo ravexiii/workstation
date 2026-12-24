@@ -16,6 +16,21 @@ final class IslandGeometryTests: XCTestCase {
     private let notched = IslandGeometry(screenWidth: 1728, safeAreaTop: 38, auxiliaryLeftWidth: 771.5, auxiliaryRightWidth: 771.5, menuBarHeight: 38)
     private let external = IslandGeometry(screenWidth: 1920, safeAreaTop: 0, auxiliaryLeftWidth: nil, auxiliaryRightWidth: nil, menuBarHeight: 25)
 
+    func testPreviewFitsPanelAndKeepsPointerInsideBelowSummary() {
+        for screen in [notched, external] {
+            let basic = IslandLayout(geometry: screen, mode: .expanded)
+            let preview = IslandLayout(geometry: screen, mode: .expanded, showsPreview: true)
+            XCTAssertEqual(preview.size.width, basic.size.width)
+            XCTAssertGreaterThan(preview.accessoryFrame.height, basic.accessoryFrame.height)
+            XCTAssertLessThanOrEqual(preview.mascotAnchor.y + catAnchorToChin * preview.mascotScale, islandPanelSize.height)
+            let pointer = CGPoint(x: 500, y: 900 - preview.accessoryFrame.maxY)
+            XCTAssertTrue(preview.hoverFrame(centerX: 500, top: 900).contains(pointer))
+            XCTAssertFalse(basic.hoverFrame(centerX: 500, top: 900).contains(pointer))
+            XCTAssertEqual(IslandLayout(geometry: screen, mode: .approval, showsPreview: true),
+                           IslandLayout(geometry: screen, mode: .approval))
+        }
+    }
+
     func testMeasuresNotchBetweenMenuBarAreas() {
         XCTAssertTrue(notched.hasNotch)
         XCTAssertEqual(notched.notchWidth, 185)

@@ -87,10 +87,25 @@ public struct BoardSettings: Codable, Equatable, Sendable {
         try container.encodeIfPresent(email, forKey: .email)
     }
 
+    /** Для окна и превью собираем ссылку из адреса настроенной Jira и ключа задачи. */
+    public func taskUrl(for key: String) -> URL? {
+        guard baseUrl.scheme?.lowercased() == "https", baseUrl.host?.isEmpty == false,
+              baseUrl.user == nil, baseUrl.password == nil, baseUrl.query == nil, baseUrl.fragment == nil,
+              key.range(of: #"\A[A-Z][A-Z0-9_]*-[0-9]+\z"#, options: .regularExpression) != nil else { return nil }
+        return baseUrl.appendingPathComponent("browse").appendingPathComponent(key)
+    }
+
+    /** Адрес назначения токена без пути доски. */
+    public var serverName: String {
+        let host = baseUrl.host ?? baseUrl.absoluteString
+        let port = baseUrl.port ?? 443
+        return port == 443 ? host : "\(host):\(port)"
+    }
+
     /** jira.example.com · доска 42 · фильтр 7 */
     public var summary: String {
         let filters = quickFilterIds.isEmpty ? "без фильтра" : "фильтр \(quickFilterIds.map(String.init).joined(separator: ", "))"
-        return "\(baseUrl.host ?? baseUrl.absoluteString) · доска \(boardId) · \(filters)"
+        return "\(serverName) · доска \(boardId) · \(filters)"
     }
 }
 

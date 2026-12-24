@@ -20,12 +20,12 @@ final class ApprovalSocketTests: XCTestCase {
 
     func testIslandDecisionReachesHook() throws {
         let received = Box<ApprovalRequest>()
-        var server: ApprovalServer?
-        server = try ApprovalServer(socket: socket, onRequest: { request in
+        let server = Box<ApprovalServer>()
+        server.value = try ApprovalServer(socket: socket, onRequest: { [weak server] request in
             received.value = request
-            server?.reply(request.id, .allow)
+            server?.value?.reply(request.id, .allow)
         }, onGone: { _ in })
-        defer { server?.stop() }
+        defer { server.value?.stop() }
 
         let decision = askForApproval(request, socket: socket, timeout: 5)
 
@@ -34,9 +34,9 @@ final class ApprovalSocketTests: XCTestCase {
     }
 
     func testHookAnswersClaudeCodeWithIslandDecision() throws {
-        var server: ApprovalServer?
-        server = try ApprovalServer(socket: socket, onRequest: { server?.reply($0.id, .deny) }, onGone: { _ in })
-        defer { server?.stop() }
+        let server = Box<ApprovalServer>()
+        server.value = try ApprovalServer(socket: socket, onRequest: { [weak server] in server?.value?.reply($0.id, .deny) }, onGone: { _ in })
+        defer { server.value?.stop() }
         let input = Data(#"{"session_id": "s", "tool_name": "Bash", "tool_input": {"command": "rm -rf build"}}"#.utf8)
 
         let output = answerPermissionFromIsland(input: input, projectDirectory: "/p", socket: socket, timeout: 5)
@@ -46,6 +46,14 @@ final class ApprovalSocketTests: XCTestCase {
         XCTAssertEqual(decision?["behavior"] as? String, "deny")
         // На вопрос с вариантами остров не отвечает — и даже не подключается
         XCTAssertNil(answerPermissionFromIsland(input: Data(#"{"tool_name": "AskUserQuestion", "tool_input": {}}"#.utf8), projectDirectory: nil, socket: socket, timeout: 5))
+    }
+
+    func testHookIgnoresAllowWhenPartOfRequestIsHidden() throws {
+        let server = Box<ApprovalServer>()
+        server.value = try ApprovalServer(socket: socket, onRequest: { [weak server] in server?.value?.reply($0.id, .allow) }, onGone: { _ in })
+        defer { server.value?.stop() }
+        let input = Data(#"{"tool_name":"Bash","tool_input":{"command":"ls","extra":true}}"#.utf8)
+        XCTAssertNil(answerPermissionFromIsland(input: input, projectDirectory: nil, socket: socket, timeout: 5))
     }
 
     func testSocketIsPrivate() throws {
@@ -114,14 +122,14 @@ final class ApprovalSocketTests: XCTestCase {
     func testDeliveryIsReportedOnlyWhenHookStillWaits() throws {
         let delivered = DispatchSemaphore(value: 0)
         let lost = Box<Bool>()
-        var server: ApprovalServer?
-        server = try ApprovalServer(socket: socket, onRequest: { request in
-            server?.reply(request.id, .allow) { if $0 { delivered.signal() } }
+        let server = Box<ApprovalServer>()
+        server.value = try ApprovalServer(socket: socket, onRequest: { [weak server] request in
+            server?.value?.reply(request.id, .allow) { if $0 { delivered.signal() } }
         }, onGone: { _ in })
-        defer { server?.stop() }
+        defer { server.value?.stop() }
 
         _ = askForApproval(request, socket: socket, timeout: 5)
-        server?.reply("nobody", .allow) { lost.value = $0 }
+        server.value?.reply("nobody", .allow) { lost.value = $0 }
         Thread.sleep(forTimeInterval: 0.2)
 
         XCTAssertEqual(delivered.wait(timeout: .now() + 2), .success)

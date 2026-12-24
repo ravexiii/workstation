@@ -102,20 +102,20 @@ public final class MailClient: Sendable {
     func streamChanges(subscriptionId: String, onChange: @Sendable () async -> Void) async throws {
         let login = makeLogin()
         let request = makeRequest(EwsRequest.streamingEvents(subscriptionId: subscriptionId), timeout: streamIdleTimeout)
-        let bytes: URLSession.AsyncBytes
         do {
             let (stream, response) = try await session.bytes(for: request, delegate: login)
+            // SOAP Closed, ошибка или лимит тела могут прийти задолго до конца HTTP-ответа.
+            defer { stream.task.cancel() }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                 let body = try await readBody(stream)
                 _ = try Self.checkedResponse(from: .success((body, response)), login: login)
                 throw MailError.unexpectedResponse
             }
-            bytes = stream
+            try await readEvents(stream, onChange: onChange)
         } catch let error as URLError {
             _ = try Self.checkedResponse(from: .failure(error), login: login)
             throw MailError.unexpectedResponse
         }
-        try await readEvents(bytes, onChange: onChange)
     }
 
     private func readEvents(_ bytes: URLSession.AsyncBytes, onChange: @Sendable () async -> Void) async throws {

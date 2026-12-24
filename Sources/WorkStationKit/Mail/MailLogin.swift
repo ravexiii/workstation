@@ -15,23 +15,28 @@ public func legacyMailPasswordAccount(_ settings: MailSettings) -> String {
     settings.login
 }
 
-/**
- * Сохраняет проверенный вход в почту. Сначала пароль ([savePassword]), потом mail.json и снятие флага: агент
- * не должен увидеть новый логин без пароля. Пароль прежнего логина удаляется. Не сохранился пароль — не меняется ничего.
- */
+/** До записи mail.json сохраняем прежний пароль. После успешного входа убираем блокировку. */
+@discardableResult
 public func saveMailLogin(
     _ settings: MailSettings,
+    password: String,
     previous: MailSettings?,
     paths: AppPaths,
-    passwords: TokenStore = KeychainTokenStore.mailPasswords,
-    savePassword: () throws -> Void
-) throws {
-    try savePassword()
-    try saveMailSettings(settings, paths: paths)
-    try clearMailSetupNeeded(paths: paths)
-    try? passwords.delete(account: legacyMailPasswordAccount(settings))
-    if let previous, mailPasswordAccount(previous) != mailPasswordAccount(settings) {
-        try? passwords.delete(account: mailPasswordAccount(previous))
-        try? passwords.delete(account: legacyMailPasswordAccount(previous))
+    passwords: TokenStore = KeychainTokenStore.mailPasswords
+) throws -> Bool {
+    let cleanedUp = try passwords.save(password, account: mailPasswordAccount(settings)) {
+        try saveMailSettings(settings, paths: paths)
     }
+    try clearMailSetupNeeded(paths: paths)
+    var obsolete = Set([legacyMailPasswordAccount(settings)])
+    if let previous {
+        obsolete.insert(mailPasswordAccount(previous))
+        obsolete.insert(legacyMailPasswordAccount(previous))
+    }
+    obsolete.remove(mailPasswordAccount(settings))
+    var allRemoved = cleanedUp
+    for account in obsolete {
+        do { try passwords.delete(account: account) } catch { allRemoved = false }
+    }
+    return allRemoved
 }

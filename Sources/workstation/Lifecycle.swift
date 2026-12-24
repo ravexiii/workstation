@@ -58,7 +58,6 @@ enum Lifecycle {
                 LaunchAgent(paths: legacy).uninstall()
             }
         } else {
-            resaveSecrets(paths: paths)
             connectXcodeAgents(paths: paths, log: log)
         }
 
@@ -67,22 +66,6 @@ enum Lifecycle {
         try? requestAppWindow(paths: paths)
         LaunchAgent(paths: paths).start()
         return InstallOutcome(migration: migration, removedLegacy: removedLegacy)
-    }
-
-    /**
-     * Обновление: новая версия — другая подпись, и записи связки ключей, сохранённые прежней, она прочитает только
-     * с вопросом macOS. Пересохраняем их здесь один раз — дальше агент читает без вопросов.
-     */
-    private static func resaveSecrets(paths: AppPaths) {
-        if let board = try? loadBoardSettings(paths: paths), let token = try? KeychainTokenStore().load(account: tokenAccount(board)) {
-            try? KeychainTokenStore().save(token, account: tokenAccount(board))
-        }
-        if let mail = (try? loadMailSettings(paths: paths)) ?? nil, !isMailSetupNeeded(paths: paths) {
-            let account = mailPasswordAccount(mail)
-            if let password = try? KeychainTokenStore.mailPasswords.load(account: account) {
-                try? KeychainTokenStore.mailPasswords.save(password, account: account)
-            }
-        }
     }
 
     /**
@@ -157,19 +140,16 @@ enum Lifecycle {
         } catch {
             problems.append("хуки Codex в Xcode: \(error.localizedDescription)")
         }
-        if let board = try? loadBoardSettings(paths: paths) {
-            do {
-                try KeychainTokenStore().delete(account: tokenAccount(board))
-            } catch {
-                problems.append("токен: \(error.localizedDescription)")
-            }
+        // Все записи, а не только текущие: прежние версии оставляли токены старых серверов
+        do {
+            try KeychainTokenStore().deleteAll()
+        } catch {
+            problems.append("токен: \(error.localizedDescription)")
         }
-        if let mail = (try? loadMailSettings(paths: paths)) ?? nil {
-            do {
-                try KeychainTokenStore.mailPasswords.delete(account: mailPasswordAccount(mail))
-            } catch {
-                problems.append("пароль почты: \(error.localizedDescription)")
-            }
+        do {
+            try KeychainTokenStore.mailPasswords.deleteAll()
+        } catch {
+            problems.append("пароль почты: \(error.localizedDescription)")
         }
         let items = [paths.supportDirectory, paths.claudeFiles.integrationDirectory, paths.codexFiles.integrationDirectory, paths.logFile, paths.installedApp]
         for item in items

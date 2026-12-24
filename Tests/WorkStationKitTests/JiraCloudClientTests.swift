@@ -93,6 +93,25 @@ final class JiraCloudClientTests: XCTestCase {
         XCTAssertEqual(result.taskCount, 3)
     }
 
+    func testProxyAuthenticationDoesNotRetryThroughAgileApi() async {
+        route(boardType: "kanban")
+        let previous = StubUrlProtocol.handler
+        StubUrlProtocol.handler = { request in
+            if request.url?.path.hasPrefix("/rest/software/") == true {
+                return (407, Data("Proxy authentication required".utf8))
+            }
+            return try previous!(request)
+        }
+
+        do {
+            _ = try await client().loadBoard()
+            XCTFail("Ожидался ответ прокси")
+        } catch {
+            XCTAssertEqual(error as? JiraError, .http(407))
+        }
+        XCTAssertFalse(requests.all.contains { $0.url?.path == "/rest/agile/1.0/board/12/issue" })
+    }
+
     func testRejectedTokenIsHttpError() async {
         StubUrlProtocol.handler = { _ in (401, Data()) }
 

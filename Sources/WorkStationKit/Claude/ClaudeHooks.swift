@@ -14,7 +14,6 @@ private let maxCommandScan = 500
 private let maxCommandWords = 12
 private let plainProgram = #"^[A-Za-z0-9._+-]{1,40}$"#
 private let plainSubcommand = #"^[A-Za-z][A-Za-z0-9._-]{0,29}$"#
-private let maxTargetLength = 40
 private let maxActionLength = 80
 private let maxToolNameLength = 100
 
@@ -223,10 +222,7 @@ private func actionTarget(_ input: [String: Any]) -> String? {
     }
     if let command = input["command"] as? String { return commandSummary(command) }
     if let host = (input["url"] as? String).flatMap(URL.init(string:))?.host { return host }
-    // Поисковый запрос не показываем: в нём бывает что угодно личное
-    for key in ["pattern", "description"] {
-        if let text = input[key] as? String, !text.isEmpty { return String(text.prefix(maxTargetLength)) }
-    }
+    // Поисковые запросы и описания не сохраняем в файлах состояния.
     return nil
 }
 

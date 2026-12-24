@@ -50,11 +50,11 @@ final class ApprovalCenter: ObservableObject {
     func answer(_ id: String, _ decision: ApprovalDecision) {
         guard let item = pending.first(where: { $0.id == id }) else { return }
         pending.removeAll { $0.id == id }
-        let what = [item.request.agentKind.displayName, item.request.summary ?? item.request.tool, item.request.project]
-            .compactMap { $0 }.joined(separator: " · ")
-        let text = decisionText(decision)
+        let reply = item.request.accepts(decision) ? decision : .terminal
+        let what = item.request.agentKind.displayName
+        let text = decisionText(reply)
         // В журнал — только то, что дошло до агента: хук мог уже сдаться
-        server?.reply(id, decision) { isDelivered in
+        server?.reply(id, reply) { isDelivered in
             log(isDelivered ? "Остров: \(text) — \(what)" : "Остров: ответ не успел, вопрос уже у агента — \(what)")
         }
     }

@@ -63,8 +63,10 @@ struct IslandApprovalCard: View {
         .id(request.id)
         .task(id: request.id) {
             isArmed = false
-            try? await Task.sleep(for: armDelay)
-            isArmed = true
+            do {
+                try await Task.sleep(for: armDelay)
+                isArmed = true
+            } catch { return }
         }
     }
 

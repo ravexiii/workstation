@@ -15,6 +15,7 @@ final class SetupTests: XCTestCase {
         XCTAssertEqual(paths.supportDirectory.path, "/Users/me/Library/Application Support/WorkStation")
         XCTAssertEqual(paths.logFile.path, "/Users/me/Library/Logs/WorkStation.log")
         XCTAssertEqual(plist?["RunAtLoad"] as? Bool, true)
+        XCTAssertEqual(plist?["Umask"] as? Int, 0o077)
         XCTAssertEqual(plist?["KeepAlive"] as? [String: Bool], ["SuccessfulExit": false])
         XCTAssertEqual(paths.launchAgentFile.path, "/Users/me/Library/LaunchAgents/local.workstation.plist")
     }
@@ -60,6 +61,30 @@ final class SetupTests: XCTestCase {
 
         XCTAssertFalse(try toggleBoardHidden(paths: paths))
         XCTAssertFalse(isBoardHidden(paths: paths))
+    }
+
+    func testRestrictSupportFilesProtectsExistingLogAndSkipsLinks() throws {
+        let paths = AppPaths(home: try temporaryDirectory())
+        let fm = FileManager.default
+        try fm.createDirectory(at: paths.logFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: paths.logFile)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: paths.logFile.path)
+        let link = paths.home.appendingPathComponent("target")
+        try Data().write(to: link)
+        try fm.setAttributes([.posixPermissions: 0o640], ofItemAtPath: link.path)
+        try ensurePrivateDirectory(paths.supportDirectory)
+        try fm.createSymbolicLink(at: paths.configFile, withDestinationURL: link)
+        restrictSupportFiles(paths: paths)
+        XCTAssertEqual(try fm.attributesOfItem(atPath: paths.logFile.path)[.posixPermissions] as? Int, 0o600)
+        XCTAssertEqual(try fm.attributesOfItem(atPath: link.path)[.posixPermissions] as? Int, 0o640)
+    }
+
+    func testKeychainAccountSeparatesJiraPorts() throws {
+        let explicit = try parseBoardUrl("https://jira.example.com:443/boards/1")
+        let other = try parseBoardUrl("https://jira.example.com:8443/boards/1")
+        XCTAssertEqual(tokenAccount(explicit), "jira.example.com")
+        XCTAssertEqual(tokenAccount(other), "jira.example.com:8443")
+        XCTAssertEqual(tokenAccount(other.with(deployment: .cloud).with(email: "me@example.com")), "jira.example.com:8443|me@example.com")
     }
 
     func testKeychainAccountIsJiraHost() {

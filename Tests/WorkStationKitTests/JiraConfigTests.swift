@@ -3,6 +3,28 @@ import XCTest
 
 final class JiraConfigTests: XCTestCase {
 
+    func testTaskUrlUsesSelectedKeyAndKeepsJiraContextAndPort() throws {
+        let board = try parseBoardUrl("https://example.com:8443/jira/secure/RapidBoard.jspa?rapidView=5&quickFilter=1")
+        XCTAssertEqual(board.taskUrl(for: "APP-1287")?.absoluteString, "https://example.com:8443/jira/browse/APP-1287")
+        XCTAssertEqual(board.taskUrl(for: "APP-1301")?.absoluteString, "https://example.com:8443/jira/browse/APP-1301")
+    }
+
+    func testCloudTaskUrlOpensIssueInsteadOfBoard() throws {
+        let board = try parseBoardUrl("https://acme.atlassian.net/jira/software/c/projects/TEAM/boards/12")
+        XCTAssertEqual(board.taskUrl(for: "TEAM_2-42")?.absoluteString, "https://acme.atlassian.net/browse/TEAM_2-42")
+    }
+
+    func testTaskUrlRejectsUnsafeInput() throws {
+        let board = try parseBoardUrl("https://jira.example.com/boards/2")
+        for key in ["", "APP", "APP-1\n", "../APP-1", "APP-1?query", "APP-1#fragment", "https://other.example/APP-1"] {
+            XCTAssertNil(board.taskUrl(for: key), key)
+        }
+        for address in ["http://jira.example.com/", "https://me@jira.example.com/", "https://jira.example.com/?x=1"] {
+            let invalid = BoardSettings(baseUrl: try XCTUnwrap(URL(string: address)), boardId: 1, quickFilterIds: [])
+            XCTAssertNil(invalid.taskUrl(for: "APP-1"))
+        }
+    }
+
     func testParsesBoardUrlFromBrowser() throws {
         let board = try parseBoardUrl(" https://jira.example.com/secure/RapidBoard.jspa?rapidView=42&projectKey=PROJ&quickFilter=7\n")
 

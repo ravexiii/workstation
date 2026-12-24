@@ -79,6 +79,29 @@ final class MailClientTests: XCTestCase {
         XCTAssertEqual(changes.value, 1)
     }
 
+    func testClosedEnvelopeCancelsUnfinishedHttpStream() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [OpenStream.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let client = MailClient(settings: MailSettings(serverUrl: URL(string: "https://mail.example/")!, login: "me"),
+                                password: "test", session: session)
+        try await client.streamChanges(subscriptionId: "sub-1") {}
+        try await waitUntil { await session.allTasks.isEmpty }
+    }
+
+    // Exchange закрыл подписку, но транспорт ещё не закончил HTTP-ответ.
+    private final class OpenStream: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: streamingEnvelope(status: "Closed"))
+        }
+        override func stopLoading() {}
+    }
+
     func testReportsExpiredSubscriptionInStream() async {
         StubUrlProtocol.handler = { _ in (200, ewsResponse("GetStreamingEvents", responseClass: "Error", item: "<m:ResponseCode>ErrorSubscriptionNotFound</m:ResponseCode>")) }
 

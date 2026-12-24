@@ -51,6 +51,17 @@ final class MigrationTests: XCTestCase {
         XCTAssertEqual(profile.jira.baseUrl, board.baseUrl)
     }
 
+    func testMovesTokenSavedWithoutPort() throws {
+        let onPort = BoardSettings(baseUrl: URL(string: "https://jira.example.com:8443/")!, boardId: 42, quickFilterIds: [])
+        try saveBoardSettings(onPort, paths: legacy)
+        try legacyJira.save("pat", account: "jira.example.com")
+
+        let report = migrateSettings(from: legacy, to: paths, secrets: secrets)
+
+        XCTAssertTrue(report.movedToken)
+        XCTAssertEqual(try jira.load(account: "jira.example.com:8443"), "pat")
+    }
+
     func testDoesNotOverwriteWhatIsAlreadyConfigured() throws {
         let mine = BoardSettings(baseUrl: URL(string: "https://acme.atlassian.net/")!, boardId: 1, quickFilterIds: [], deployment: .cloud, email: "me@acme.com")
         try saveBoardSettings(mine, paths: paths)

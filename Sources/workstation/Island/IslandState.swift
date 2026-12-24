@@ -6,6 +6,7 @@ import WorkStationKit
 final class IslandState: ObservableObject {
     @Published var geometry: IslandGeometry
     @Published var mode = IslandMode.hidden
+    @Published var preview: IslandPreview?
     /** Оповещение, раскрывшее остров; есть только в режиме alert. */
     @Published var alert: IslandAlert?
     /** Claude занят — правое ушко шире: что он делает, таймер, лимиты. */
@@ -38,7 +39,7 @@ final class IslandState: ObservableObject {
         IslandLayout(
             geometry: geometry, mode: mode, isEarLive: isEarLive,
             approvalLines: approval.map { approvalCardLines($0.request) } ?? 1,
-            mood: mood, tickerWidth: tickerWidth
+            mood: mood, tickerWidth: tickerWidth, showsPreview: preview != nil
         )
     }
 }

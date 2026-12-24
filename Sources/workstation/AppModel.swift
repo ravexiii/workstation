@@ -1,9 +1,6 @@
 import AppKit
 import WorkStationKit
 
-// Ключ задачи Jira: PROJ-123. Другое в адрес браузера не подставляем
-private let issueKeyPattern = #"^[A-Z][A-Z0-9_]+-[0-9]+$"#
-
 /** Итог последнего действия — плашка внизу окна. */
 struct ActionResult: Equatable {
     let text: String
@@ -33,6 +30,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var taskBoard: TaskBoard?
     @Published private(set) var claude: ClaudeStatus?
     @Published private(set) var lastNewMail: NewMail?
+    @Published private(set) var inboxPreview: NewMail?
     /** Страницы, которые сейчас на LCD (или были бы на нём) — превью в окне. */
     @Published private(set) var lcdPages: [NSImage] = []
     @Published private(set) var boardSettings: BoardSettings?
@@ -57,6 +55,7 @@ final class AppModel: ObservableObject {
     private let paths: AppPaths
     private let mail: MailMonitor
     private let board: BoardControl
+    let screen: LcdScreen
     private let store: LcdContentStore
     private var lcdPagesVersion = -1
 
@@ -65,6 +64,7 @@ final class AppModel: ObservableObject {
         self.mail = mail
         self.board = board
         self.store = store
+        screen = LcdScreen(store: store)
         reloadSettings()
     }
 
@@ -83,14 +83,24 @@ final class AppModel: ObservableObject {
         if newBoard != taskBoard { taskBoard = newBoard }
     }
 
-    func show(mail mailStatus: MailStatus?) {
-        status.mail = mailStatus.map(MailState.status) ?? .notConnected
+    func show(mail mailStatus: MailStatus?, inbox: NewMail? = nil) {
         reloadSettings()
+        status.mail = mailStatus.map(MailState.status) ?? .notConnected
+        if case .unread(let count) = mailStatus, count > 0 {
+            inboxPreview = inbox
+        } else {
+            inboxPreview = nil
+        }
+        if let lastNewMail, lastNewMail != inboxPreview {
+            self.lastNewMail = nil
+            store.clearOverlay()
+        }
         onStatusChange?()
     }
 
     func show(newMail: NewMail) {
         lastNewMail = newMail
+        inboxPreview = newMail
     }
 
     func show(claude newStatus: ClaudeStatus) {
@@ -119,11 +129,17 @@ final class AppModel: ObservableObject {
         if settings != boardSettings { boardSettings = settings }
         let mailSettings = currentMailSettings()
         let login = mailSettings?.login
-        if login != mailLogin { mailLogin = login }
         let loaded = loadCompanyProfile(paths: paths)
         if loaded != profile { profile = loaded }
         let server = (mailSettings?.serverUrl ?? loaded.mail.serverUrl)?.absoluteString
-        if server != mailServer { mailServer = server }
+        if login != mailLogin || server != mailServer {
+            lastNewMail = nil
+            inboxPreview = nil
+            store.clearOverlay()
+            status.mail = login == nil ? .notConnected : .loading
+            mailLogin = login
+            mailServer = server
+        }
         let connected = isClaudeIntegrationConnected(paths: paths)
         if connected != isClaudeConnected { isClaudeConnected = connected }
         let codexConnected = isCodexIntegrationConnected(paths: paths)
@@ -133,6 +149,11 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: - Доска
+
+    func canReuseToken(for settings: BoardSettings) -> Bool {
+        guard let active = board.config?.board else { return false }
+        return tokenAccount(active) == tokenAccount(settings)
+    }
 
     /**
      * Доска из ссылки и токен: сначала проверка — доска должна открыться, — и только потом сохранение.
@@ -153,9 +174,11 @@ final class AppModel: ObservableObject {
             result = ActionResult(text: "Для Jira Cloud нужна почта учётки Atlassian", isError: true)
             return false
         }
-        let tokens = KeychainTokenStore()
-        guard let token = nonBlankText(token) ?? (try? tokens.load(account: tokenAccount(settings))) ?? nil else {
-            result = ActionResult(text: settings.deployment == .cloud ? "Нужен API-токен Atlassian" : "Нужен токен Jira", isError: true)
+        let entered = nonBlankText(token)
+        // Пустое поле относится только к подключённому серверу, порту и учётке.
+        let current = canReuseToken(for: settings) ? board.config?.token : nil
+        guard let token = entered ?? current else {
+            result = ActionResult(text: "Введите токен для \(settings.serverName).", isError: true)
             return false
         }
         isBusy = true
@@ -164,13 +187,20 @@ final class AppModel: ObservableObject {
         do {
             let config = JiraConfig(board: settings, token: token)
             let loaded = try await makeTaskSource(config).loadBoard()
-            try tokens.save(token, account: tokenAccount(settings))
-            try saveBoardSettings(settings, paths: paths)
+            let cleanedUp = try saveJiraLogin(settings, token: entered, paths: paths)
             board.use(config)
+            let updatedAt = Date()
             show(taskBoard: loaded)
+            show(board: .shown(taskCount: loaded.taskCount, updatedAt: updatedAt))
             reloadSettings()
-            log("Jira: доска из окна — \(settings.summary)")
-            result = ActionResult(text: "Доска открылась: задач \(loaded.taskCount).", isError: false)
+            _ = try? await screen.show(board: loaded, updatedAt: updatedAt)
+            log("Jira: доска подключена")
+            if cleanedUp {
+                result = ActionResult(text: "Доска открылась: задач \(loaded.taskCount).", isError: false)
+            } else {
+                log("Jira: прежние токены не удалились из связки ключей")
+                result = ActionResult(text: "Доска подключена. Не удалось удалить прежние токены из связки ключей.", isError: true)
+            }
             return true
         } catch {
             result = ActionResult(text: "Не сохранено: \(error.localizedDescription)", isError: true)
@@ -194,10 +224,10 @@ final class AppModel: ObservableObject {
         result = ActionResult(text: "Обновляю доску и почту…", isError: false)
     }
 
-    /** Задача в браузере — только если ключ похож на ключ Jira: адрес собираем сами. */
     func openTask(_ key: String) {
-        guard let base = boardSettings?.baseUrl, key.range(of: issueKeyPattern, options: .regularExpression) != nil else { return }
-        NSWorkspace.shared.open(base.appendingPathComponent("browse").appendingPathComponent(key))
+        guard let settings = boardSettings, board.config?.board == settings,
+              let url = settings.taskUrl(for: key) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     func openBoardInBrowser() {
@@ -228,13 +258,13 @@ final class AppModel: ObservableObject {
         result = ActionResult(text: "Проверяю вход в почту…", isError: false)
         do {
             let count = try await MailClient(settings: settings, password: password).unreadCount(excluding: profile.mail.exclude)
-            try saveMailLogin(settings, previous: previous, paths: paths) {
-                try KeychainTokenStore.mailPasswords.save(password, account: mailPasswordAccount(settings))
-            }
+            let cleanedUp = try saveMailLogin(settings, password: password, previous: previous, paths: paths)
             await mail.requestRefresh()
-            log("Почта: вход из окна — \(settings.summary)")
+            log("Почта: вход выполнен")
             reloadSettings()
-            result = ActionResult(text: "Почта подключена: непрочитанных \(count).", isError: false)
+            result = cleanedUp
+                ? ActionResult(text: "Почта подключена: непрочитанных \(count).", isError: false)
+                : ActionResult(text: "Почта подключена. Не удалось удалить прежний пароль из связки ключей.", isError: true)
             return true
         } catch MailError.loginRejected {
             result = ActionResult(
@@ -268,6 +298,12 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.open(server.appendingPathComponent("owa/"))
     }
 
+    func openMessage(_ link: MailMessageLink) {
+        guard inboxPreview?.link == link, let settings = currentMailSettings(),
+              !isMailSetupNeeded(paths: paths), let url = link.url(for: settings) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     // MARK: - Профиль компании
 
     /** Читает и проверяет файл; сохранится он только после подтверждения — confirmProfileImport. */
@@ -286,7 +322,7 @@ final class AppModel: ObservableObject {
             try saveCompanyProfile(profile, paths: paths)
             reloadSettings()
             refreshNow()
-            log("Профиль компании импортирован: \(profile.name ?? "без названия")")
+            log("Профиль компании импортирован")
             result = ActionResult(text: "Профиль «\(profile.name ?? "компании")» подключён. Уже подключённые доска и почта не изменились.", isError: false)
         } catch {
             result = ActionResult(text: error.localizedDescription, isError: true)
@@ -434,7 +470,7 @@ final class AppModel: ObservableObject {
         exit(0)
     }
 
-    private func currentMailSettings() -> MailSettings? {
+    func currentMailSettings() -> MailSettings? {
         (try? loadMailSettings(paths: paths)) ?? nil
     }
 }

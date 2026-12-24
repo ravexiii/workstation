@@ -9,6 +9,12 @@ final class LcdScreenTests: XCTestCase {
     ])])
     private let now = Date()
 
+    func testLateResultOfPreviousBoardIsDiscarded() async throws {
+        let count = try await screen.show(board: board, updatedAt: now) { false }
+        XCTAssertEqual(count, 0)
+        XCTAssertNil(store.current())
+    }
+
     func testKeepsClaudeUntilBoardArrives() async throws {
         try await screen.show(claude: sampleClaudeStatus(), now: now)
         XCTAssertNil(store.current())

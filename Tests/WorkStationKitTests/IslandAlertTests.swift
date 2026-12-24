@@ -68,6 +68,17 @@ final class IslandAlertTests: XCTestCase {
         XCTAssertEqual(presence.alert, alert)
     }
 
+    func testMailPreviewDoesNotReplayNotificationAfterPointerLeaves() {
+        let mail = IslandAlert(kind: .newMail, startedAt: 1)
+        let alert = compact().next(input(at: 1, alert: mail))
+        let preview = alert.dismissingAlert().expandedByClick()
+        XCTAssertEqual(preview.mode, .expanded)
+        XCTAssertNil(preview.alert)
+        let leaving = preview.next(input(at: 2, alert: mail))
+        let closed = leaving.next(input(at: 3, alert: mail))
+        XCTAssertEqual(closed.next(input(at: 4, alert: mail)).mode, .compact)
+    }
+
     func testAlertDoesNotInterruptOpenSummary() {
         let expanded = compact().expandedByClick()
 

@@ -61,7 +61,7 @@ struct IslandAlertCard: View {
         switch alert.kind {
         case .permission: return "Ответьте в исходной сессии · щелчок — скрыть"
         case .finished: return "Щелчок — скрыть"
-        case .newMail: return model.isMailConnected ? "Щелчок — открыть почту" : "Щелчок — скрыть"
+        case .newMail: return "Щелчок — превью · Удерживайте для открытия"
         }
     }
 }

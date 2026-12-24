@@ -17,13 +17,15 @@ public enum JiraError: LocalizedError, Equatable {
         switch self {
         case .http(let code) where code == 401 || code == 403:
             return "Jira не приняла токен (HTTP \(code))"
+        case .http(407):
+            return "Прокси требует авторизации (HTTP 407). Проверьте настройки прокси в macOS."
         case .http(let code) where (300..<400).contains(code):
             // Редирект на другой сервер или на http не выполняется — с ним ушёл бы токен
             return "Jira перенаправляет на другой адрес (HTTP \(code)) — проверьте ссылку на доску"
         case .http(let code):
             return "Jira ответила HTTP \(code)"
         case .forbidden:
-            return "Jira не пускает (HTTP 403): нет прав на доску или запрос не дошёл до Jira — проверьте VPN"
+            return "Jira не пускает (HTTP 403): нет прав на доску или запрос не дошёл до Jira — проверьте VPN и прокси"
         case .network(let message):
             return "Нет связи с Jira: \(message)"
         case .unexpectedResponse:
@@ -73,8 +75,7 @@ public final class JiraClient: Sendable {
     private func fetch(_ request: URLRequest) async throws -> Data {
         do {
             let (bytes, response) = try await session.bytes(for: request, delegate: SameServerRedirects.shared)
-            guard let http = response as? HTTPURLResponse else { throw JiraError.unexpectedResponse }
-            guard (200..<300).contains(http.statusCode) else { throw jiraHttpError(http) }
+            try await requireSuccess(response, bytes: bytes, unexpected: JiraError.unexpectedResponse, httpError: jiraHttpError)
             guard let data = try await readBody(bytes, maxBytes: maxResponseBytes) else { throw JiraError.responseTooLarge }
             return data
         } catch let error as URLError {

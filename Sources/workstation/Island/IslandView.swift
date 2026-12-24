@@ -37,8 +37,17 @@ struct IslandView: View {
                 .allowsHitTesting(false)
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
-        .contentShape(Rectangle())
-        .onTapGesture { actions.tap() }
+        .overlay {
+            // Жест на всю карточку нужен только у оповещения и тонкого острова.
+            // У сводки и превью свои кнопки, у запросов разрешений — своя защита.
+            if state.mode == .alert && state.alert?.kind == .newMail {
+                Color.clear
+                    .previewPress(onTap: { actions.preview(.mail) }, onHold: { actions.open(.mail) })
+                    .accessibilityLabel("Новое письмо")
+            } else if state.mode == .compact || state.mode == .alert {
+                Color.clear.contentShape(Rectangle()).onTapGesture(perform: actions.tap)
+            }
+        }
         .opacity(layout.isVisible ? 1 : 0)
         .offset(x: layout.offsetX)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -84,10 +93,16 @@ struct IslandView: View {
                     .transition(.opacity.animation(contentFadeIn))
             }
         case .expanded:
-            IslandSummary(model: model, actions: actions)
-                .frame(width: layout.accessoryFrame.width, height: layout.accessoryFrame.height)
-                .offset(x: layout.accessoryFrame.minX, y: layout.accessoryFrame.minY)
-                .transition(.opacity.animation(contentFadeIn))
+            Group {
+                if let preview = state.preview {
+                    IslandPreviewCard(destination: preview, model: model, actions: actions)
+                } else {
+                    IslandSummary(model: model, actions: actions)
+                }
+            }
+            .frame(width: layout.accessoryFrame.width, height: layout.accessoryFrame.height)
+            .offset(x: layout.accessoryFrame.minX, y: layout.accessoryFrame.minY)
+            .transition(.opacity)
         }
     }
 }

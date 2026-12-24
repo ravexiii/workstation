@@ -25,6 +25,11 @@ struct OverviewScreen: View {
     }
 
     @ViewBuilder private var banners: some View {
+        if model.status.board == .notConfigured, let board = model.boardSettings {
+            MBanner(systemImage: "key", text: "Для подключения к \(board.serverName) нужен токен Jira.", tone: .error, actionTitle: "Ввести") {
+                model.section = .settings
+            }
+        }
         if model.status.board == .tokenRejected {
             MBanner(systemImage: "key", text: "Jira не приняла токен — нужен новый.", tone: .error, actionTitle: "Ввести") {
                 model.section = .settings

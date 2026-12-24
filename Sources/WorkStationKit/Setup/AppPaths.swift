@@ -89,7 +89,14 @@ func writeSettings<Settings: Encodable>(_ settings: Settings, to file: URL, path
     try ensurePrivateDirectory(paths.supportDirectory)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-    try writePrivateFile(encoder.encode(settings), to: file)
+    // Файл становится активным только после выставления прав. Иначе ошибка chmod
+    // могла бы вернуть старый токен к уже заменённому config.json.
+    let temporary = file.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
+    defer { try? FileManager.default.removeItem(at: temporary) }
+    try writePrivateFile(encoder.encode(settings), to: temporary)
+    guard rename(temporary.path, file.path) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
 }
 
 /**
@@ -101,12 +108,29 @@ public func restrictSupportFiles(paths: AppPaths) {
         [files.integrationDirectory, files.sessionsDirectory, files.statusLineDirectory]
     }
     let directories = [paths.supportDirectory] + agentDirectories
-    for item in directories where FileManager.default.fileExists(atPath: item.path) {
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: item.path)
+    for directory in directories {
+        restrictPermissions(directory, type: S_IFDIR, mode: 0o700)
     }
-    for file in [paths.configFile, paths.mailConfigFile] where FileManager.default.fileExists(atPath: file.path) {
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    for file in [paths.configFile, paths.mailConfigFile, paths.logFile] {
+        restrictPermissions(file, type: S_IFREG, mode: 0o600)
     }
+}
+
+private func restrictPermissions(_ url: URL, type: mode_t, mode: mode_t) {
+    withOwnItem(url, type: type, flags: O_RDONLY) { descriptor, _ in
+        _ = fchmod(descriptor, mode)
+    }
+}
+
+// Проверяем и меняем один и тот же объект. Не следуем по ссылкам и не трогаем чужие файлы.
+func withOwnItem(_ url: URL, type: mode_t, flags: Int32, _ action: (Int32, stat) -> Void) {
+    let descriptor = open(url.path, flags | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+    guard descriptor >= 0 else { return }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == type, info.st_uid == geteuid(),
+          type == S_IFDIR || info.st_nlink == 1 else { return }
+    action(descriptor, info)
 }
 
 public func isBoardHidden(paths: AppPaths) -> Bool {

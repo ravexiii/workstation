@@ -32,8 +32,10 @@ public actor LcdScreen {
     }
 
     /** @return сколько страниц получилось */
-    public func show(board newBoard: TaskBoard, updatedAt: Date) throws -> Int {
+    public func show(board newBoard: TaskBoard, updatedAt: Date, isCurrent: @Sendable () -> Bool = { true }) throws -> Int {
         let pages = try renderer.renderPages(newBoard, claude: claude, mail: mail, updatedAt: updatedAt)
+        // За время рендеринга пользователь мог уже выбрать другую доску.
+        guard isCurrent() else { return 0 }
         board = (newBoard, updatedAt)
         store.update(.pages(pages))
         return pages.count

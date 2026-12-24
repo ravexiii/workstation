@@ -41,6 +41,23 @@ func isSameServer(_ original: URL?, _ target: URL?) -> Bool {
     return (original.port ?? 443) == (target.port ?? 443)
 }
 
+// При выходе до первого next() Foundation может удерживать задачу и буфер ответа.
+// Одного cancel() недостаточно. После отмены запрашиваем максимум один байт,
+// чтобы завершить ожидание AsyncBytes, не загружая страницу ошибки целиком.
+private func discardUnreadBody(_ bytes: URLSession.AsyncBytes) async {
+    bytes.task.cancel()
+    var iterator = bytes.makeAsyncIterator()
+    _ = try? await iterator.next()
+}
+
+func requireSuccess(_ response: URLResponse, bytes: URLSession.AsyncBytes,
+                    unexpected: Error, httpError: (HTTPURLResponse) -> Error) async throws {
+    if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) { return }
+    await discardUnreadBody(bytes)
+    guard let http = response as? HTTPURLResponse else { throw unexpected }
+    throw httpError(http)
+}
+
 /**
  * Тело ответа, если оно не больше [maxBytes]; nil — больше, дальше не читаем. Сервер, прокси или страница входа
  * не должны суметь занять всю память агента.
@@ -48,10 +65,16 @@ func isSameServer(_ original: URL?, _ target: URL?) -> Bool {
 func readBody(_ bytes: URLSession.AsyncBytes, maxBytes: Int) async throws -> Data? {
     var body = Data()
     let expected = bytes.task.response?.expectedContentLength ?? -1
-    if expected > Int64(maxBytes) { return nil }
+    if expected > Int64(maxBytes) {
+        await discardUnreadBody(bytes)
+        return nil
+    }
     if expected > 0 { body.reserveCapacity(Int(expected)) }
     for try await byte in bytes {
-        guard body.count < maxBytes else { return nil }
+        guard body.count < maxBytes else {
+            bytes.task.cancel()
+            return nil
+        }
         body.append(byte)
     }
     return body

@@ -16,6 +16,8 @@ struct InboxItem: Equatable, Sendable {
     let sender: String
     let subject: String
     let receivedAt: Date
+    // До Exchange 2013 у OWA другой идентификатор, обычный ItemId не откроет письмо.
+    var supportsOwaItemId = true
 }
 
 /** Непрочитанные без Jira: сколько их и какое самое новое. */
@@ -39,6 +41,7 @@ final class EwsResponse: NSObject, XMLParserDelegate {
     private var messageText: String?
     private var faultString: String?
     private var itemId: String?
+    private var serverMajorVersion: Int?
     private var subject: String?
     private var sender: String?
     private var receivedAt: String?
@@ -66,7 +69,8 @@ final class EwsResponse: NSObject, XMLParserDelegate {
     /** Первое письмо ответа; без темы или отправителя — с пустой строкой, без даты — не письмо. */
     var firstItem: InboxItem? {
         guard let itemId, let receivedAt = receivedAt.flatMap(parseEwsDate) else { return nil }
-        return InboxItem(id: itemId, sender: sender ?? "", subject: subject ?? "", receivedAt: receivedAt)
+        return InboxItem(id: itemId, sender: sender ?? "", subject: subject ?? "", receivedAt: receivedAt,
+                         supportsOwaItemId: serverMajorVersion.map { $0 >= 15 } ?? true)
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
@@ -75,6 +79,7 @@ final class EwsResponse: NSObject, XMLParserDelegate {
         if elementName.hasSuffix("ResponseMessage") { responseClass = attributes["ResponseClass"] }
         if eventElements.contains(elementName) { eventCount += 1 }
         switch elementName {
+        case "ServerVersionInfo": serverMajorVersion = attributes["MajorVersion"].flatMap { Int($0) }
         case "RootFolder": totalItemsInView = attributes["TotalItemsInView"].flatMap { Int($0) }
         case "ItemId" where itemId == nil: itemId = attributes["Id"]
         case "From": isInFrom = true

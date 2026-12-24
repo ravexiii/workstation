@@ -90,6 +90,17 @@ final class CompanyProfileTests: XCTestCase {
         XCTAssertFalse(exported.contains("42"))
     }
 
+    func testExportRejectsCredentialsAndParametersAndOmitsPaths() throws {
+        let mail = MailSettings(serverUrl: URL(string: "https://user:pass@mail.example.com/")!, login: "me")
+        let board = BoardSettings(baseUrl: URL(string: "https://jira.example.com/?key=value")!, boardId: 1, quickFilterIds: [])
+        XCTAssertThrowsError(try encodeCompanyProfile(profileFromSettings(board: nil, mail: mail, base: .neutral)))
+        XCTAssertThrowsError(try encodeCompanyProfile(profileFromSettings(board: board, mail: nil, base: .neutral)))
+        let clean = MailSettings(serverUrl: URL(string: "https://mail.example.com:8443/owa/me")!, login: "me")
+        let data = try encodeCompanyProfile(profileFromSettings(board: nil, mail: clean, base: .neutral))
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("https://mail.example.com:8443/"))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("/owa/me"))
+    }
+
     private func profile(mail: String) -> String {
         #"{"format": "workstation.profile", "version": 1, "mail": \#(mail)}"#
     }

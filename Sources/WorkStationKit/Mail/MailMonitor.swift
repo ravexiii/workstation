@@ -41,6 +41,7 @@ public actor MailMonitor {
     private let service: MailService
     private let now: @Sendable () -> Date
     private let log: @Sendable (String) -> Void
+    private var activeConfig: (settings: MailSettings, version: Date?)?
     private var lastCount: (settings: MailSettings, value: Int, loadedAt: Date)?
     private var lastError: String?
     private var lastListenError: String?
@@ -54,6 +55,16 @@ public actor MailMonitor {
     /** Самое позднее письмо из виденных: новое — то, что пришло позже него. */
     private var newestSeen: (settings: MailSettings, receivedAt: Date)?
     private var newMail: NewMail?
+    // Уведомление одноразовое, а в превью остаётся последнее непрочитанное письмо.
+    private var inbox: (settings: MailSettings, id: String, message: NewMail)?
+
+    public var inboxPreview: NewMail? {
+        guard let inbox, let activeConfig,
+              case .unread(let count) = lastCountOrUnavailable(inbox.settings), count > 0,
+              canUse(inbox.settings, configVersion: activeConfig.version) else { return nil }
+        return inbox.message
+    }
+
     private var hasChange = false
     private var listener: (task: Task<Void, Never>, configVersion: Date?)?
     /** Пароль в памяти, пока mail.json тот же: иначе после обновления macOS спрашивала бы доступ каждую минуту. */
@@ -90,17 +101,21 @@ public actor MailMonitor {
         do {
             settings = try loadMailSettings(paths: paths)
         } catch {
-            stopListening()
-            report("\(paths.mailConfigFile.lastPathComponent): \(error.localizedDescription)")
+            resetMailbox()
+            report("не удалось загрузить настройки почты")
             return .unavailable
         }
         guard let settings else {
-            stopListening()
-            cachedPassword = nil
+            resetMailbox()
             return nil
         }
+        // Сначала закрываем старую подписку, даже если для нового ящика ещё нет пароля.
+        if activeConfig?.settings != settings || activeConfig?.version != configVersion {
+            resetMailbox()
+            activeConfig = (settings, configVersion)
+        }
         guard !isMailSetupNeeded(paths: paths), !isBlocked(configVersion) else {
-            stopListening()
+            resetMailbox()
             return .loginRequired
         }
 
@@ -135,7 +150,30 @@ public actor MailMonitor {
     /** Новое письмо после прошлого вызова — для всплывашки; каждое отдаётся один раз. */
     public func takeNewMail() -> NewMail? {
         defer { newMail = nil }
+        guard let newMail, newMail == inboxPreview else { return nil }
         return newMail
+    }
+
+    private func resetMailbox() {
+        stopListening()
+        activeConfig = nil
+        cachedPassword = nil
+        lastCount = nil
+        newestSeen = nil
+        inbox = nil
+        newMail = nil
+        hasChange = false
+    }
+
+    // Пока шёл запрос, настройки могли поменяться даже без очередного refresh().
+    private func isCurrent(_ settings: MailSettings, configVersion: Date?) -> Bool {
+        activeConfig?.settings == settings && activeConfig?.version == configVersion &&
+            mailConfigVersion() == configVersion && (try? loadMailSettings(paths: paths)) == settings
+    }
+
+    private func canUse(_ settings: MailSettings, configVersion: Date?) -> Bool {
+        !Task.isCancelled && !isBlocked(configVersion) && !isMailSetupNeeded(paths: paths) &&
+            isCurrent(settings, configVersion: configVersion)
     }
 
     private func check(_ settings: MailSettings, password: String, configVersion: Date?) async -> MailStatus {
@@ -144,19 +182,21 @@ public actor MailMonitor {
             let rules = loadCompanyProfile(paths: paths).mail.exclude
             let summary = try await service.inboxSummary(settings, password: password, excluding: rules)
             // Пока шёл запрос, поток событий наткнулся на отказ — с этим паролем больше ничего не делаем
-            guard !isBlocked(configVersion) else { return .loginRequired }
+            guard canUse(settings, configVersion: configVersion) else { return isBlocked(configVersion) ? .loginRequired : .unavailable }
             lastCount = (settings, summary.unreadCount, now())
             lastError = nil
             unconfirmedLogins = nil
             await noteNewest(summary.newest, settings: settings, password: password, configVersion: configVersion)
-            guard !isBlocked(configVersion) else { return .loginRequired }
+            guard canUse(settings, configVersion: configVersion) else { return isBlocked(configVersion) ? .loginRequired : .unavailable }
             startListening(settings, password: password, configVersion: configVersion)
             return .unread(summary.unreadCount)
         } catch let error as MailError where error.isLoginFailure {
+            guard isCurrent(settings, configVersion: configVersion) else { return .unavailable }
             if error == .loginRejected { lastCount = nil }
             let isBlocked = handleLoginFailure(error, configVersion: configVersion)
             return isBlocked || error == .loginRejected ? .loginRequired : lastCountOrUnavailable(settings)
         } catch {
+            guard isCurrent(settings, configVersion: configVersion) else { return .unavailable }
             report(error.localizedDescription)
             return lastCountOrUnavailable(settings)
         }
@@ -164,6 +204,15 @@ public actor MailMonitor {
 
     /** Первое письмо после запуска (или смены почты) — точка отсчёта; новое — то, что пришло позже всех виденных. */
     private func noteNewest(_ item: InboxItem?, settings: MailSettings, password: String, configVersion: Date?) async {
+        // При первом опросе и после прочтения самого свежего письма заголовок уже
+        // есть в FindItem. Дополнительный запрос за текстом делаем только для новых.
+        if let item {
+            if inbox?.id != item.id || inbox?.settings != settings {
+                inbox = (settings, item.id, message(item, settings: settings, preview: nil))
+            }
+        } else {
+            inbox = nil
+        }
         guard let seen = newestSeen, seen.settings == settings else {
             newestSeen = (settings, item?.receivedAt ?? now().addingTimeInterval(-clockSkewTolerance))
             return
@@ -171,12 +220,19 @@ public actor MailMonitor {
         guard let item, item.receivedAt > seen.receivedAt else { return }
         newestSeen = (settings, item.receivedAt)
         let preview = await loadPreview(item, settings: settings, password: password, configVersion: configVersion)
-        // Отправитель и тема — чужой текст: на LCD и в окно — без управляющих символов и смены направления
-        newMail = NewMail(
+        guard canUse(settings, configVersion: configVersion), inbox?.id == item.id else { return }
+        let notification = message(item, settings: settings, preview: preview)
+        inbox = (settings, item.id, notification)
+        newMail = notification
+    }
+
+    private func message(_ item: InboxItem, settings: MailSettings, preview: String?) -> NewMail {
+        NewMail(
             sender: displaySafe(item.sender),
             subject: displaySafe(item.subject),
             receivedAt: item.receivedAt,
-            preview: preview.map { displaySafe($0, maxLength: maxPreviewLength) }
+            preview: preview.map { displaySafe($0, maxLength: maxPreviewLength) },
+            link: item.supportsOwaItemId ? settings.messageLink(itemId: item.id) : nil
         )
     }
 
@@ -185,6 +241,7 @@ public actor MailMonitor {
         do {
             return try await service.preview(itemId: item.id, settings, password: password)
         } catch let error as MailError where error.isLoginFailure {
+            guard isCurrent(settings, configVersion: configVersion) else { return nil }
             handleLoginFailure(error, configVersion: configVersion)
         } catch {
             report("текст письма: \(error.localizedDescription)")
@@ -211,7 +268,7 @@ public actor MailMonitor {
         var subscriptionId: String?
         var retryDelay = listenRetryMin
         // mail-setup сменил пароль — этот поток со старым больше не нужен, refresh запустит новый
-        while !Task.isCancelled, mailConfigVersion() == configVersion, !isBlocked(configVersion), !isMailSetupNeeded(paths: paths) {
+        while canUse(settings, configVersion: configVersion) {
             let startedAt = now()
             do {
                 let id: String
@@ -219,10 +276,11 @@ public actor MailMonitor {
                     id = subscriptionId
                 } else {
                     id = try await service.subscribe(settings, password: password)
+                    guard canUse(settings, configVersion: configVersion) else { return }
                 }
                 subscriptionId = id
                 try await service.streamChanges(subscriptionId: id, settings, password: password) { [weak self] in
-                    await self?.noteChange()
+                    await self?.noteChange(settings, configVersion: configVersion)
                 }
                 lastListenError = nil
                 if now().timeIntervalSince(startedAt) >= minHealthyStream {
@@ -231,7 +289,7 @@ public actor MailMonitor {
                 }
             } catch MailError.subscriptionExpired {
                 subscriptionId = nil
-            } catch where Task.isCancelled {
+            } catch where !canUse(settings, configVersion: configVersion) {
                 // Поток остановила сама программа — ошибка оборванного запроса ничего не значит
                 return
             } catch let error as MailError where error.isLoginFailure {
@@ -244,7 +302,8 @@ public actor MailMonitor {
         }
     }
 
-    private func noteChange() {
+    private func noteChange(_ settings: MailSettings, configVersion: Date?) {
+        guard canUse(settings, configVersion: configVersion) else { return }
         hasChange = true
     }
 
@@ -282,9 +341,8 @@ public actor MailMonitor {
     /** Сначала в памяти, потом в файле: не запишется файл — этот процесс всё равно больше не попробует. */
     private func block(_ configVersion: Date?, reason: String) {
         rejectedConfigVersion = .some(configVersion)
-        cachedPassword = nil
         unconfirmedLogins = nil
-        stopListening()
+        resetMailbox()
         // Бывает раз на mail-setup — в лог всегда, даже если текст тот же, что в прошлый раз
         lastError = reason
         log("Почта: \(reason)")

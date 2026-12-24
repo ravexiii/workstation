@@ -53,8 +53,9 @@ public final class ClaudeServiceClient: Sendable {
         do {
             let request = URLRequest(url: summaryUrl, timeoutInterval: requestTimeout)
             let (bytes, response) = try await session.bytes(for: request, delegate: SameServerRedirects.shared)
-            guard let http = response as? HTTPURLResponse else { throw ClaudeServiceError.unexpectedResponse }
-            guard (200..<300).contains(http.statusCode) else { throw ClaudeServiceError.http(http.statusCode) }
+            try await requireSuccess(response, bytes: bytes, unexpected: ClaudeServiceError.unexpectedResponse) {
+                ClaudeServiceError.http($0.statusCode)
+            }
             guard let body = try await readBody(bytes, maxBytes: maxResponseBytes) else { throw ClaudeServiceError.unexpectedResponse }
             data = body
         } catch let error as URLError {
